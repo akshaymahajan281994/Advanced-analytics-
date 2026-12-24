@@ -132,9 +132,12 @@ internal object PatternHistoricalValidationEngine {
         }
         val end = (signalIndex + horizon).coerceAtMost(candles.lastIndex)
         for (i in signalIndex + 1..end) {
-            val close = candles[i].close
-            val up = close > upper
-            val down = close < lower
+            val bar = candles[i]
+            // OHLC touch ordering is unknowable within a candle. If both
+            // boundaries trade during the same bar, count it as ambiguous
+            // instead of using the close to manufacture a directional winner.
+            val up = bar.high > upper
+            val down = bar.low < lower
             if (up || down) {
                 if (up && down) return Outcome.SAME_BAR to (i - signalIndex)
                 val favourable = when (direction) {
