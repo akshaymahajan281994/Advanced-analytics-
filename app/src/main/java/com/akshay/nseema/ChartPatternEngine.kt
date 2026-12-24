@@ -162,7 +162,7 @@ internal object ChartPatternEngine {
                         Direction.NEUTRAL -> if (abs(detection.upperBoundary - detection.latestClose) <=
                             abs(detection.latestClose - detection.lowerBoundary)) detection.upperBoundary else detection.lowerBoundary
                     }
-                isDisplayEligible(detection.status, detection.direction, detection.latestClose, trigger)
+                isDisplayEligible(detection.status, detection.direction, detection.latestClose, trigger, detection.pattern)
             }
         // Do not suppress overlapping but distinct formations. Two patterns
         // can share pivots and still be independently valid (e.g. a triangle
@@ -1403,11 +1403,22 @@ internal object ChartPatternEngine {
     // Engine-level eligibility: distant formations never enter scanner results.
     const val MAX_DISPLAY_DISTANCE_PCT = 1.0
 
-    internal fun isDisplayEligible(status: Status, direction: Direction, price: Double, trigger: Double): Boolean {
+    internal fun isDisplayEligible(
+        status: Status,
+        direction: Direction,
+        price: Double,
+        trigger: Double,
+        pattern: PatternType? = null
+    ): Boolean {
         if (!price.isFinite() || price <= 0.0 || !trigger.isFinite() || trigger <= 0.0) return false
+        // Retests are reactions at a previously established level. Their valid
+        // geometry is checked by passesPatternGeometry(); applying the generic
+        // pre-breakout directional gate here incorrectly removes bullish
+        // support/breakout retests and bearish resistance/breakdown retests.
+        if (pattern != null && isRetestPattern(pattern)) return true
         // Keep lifecycle outcomes visible even after price moves beyond the
         // readiness window. Proximity filtering applies only to active,
-        // unconfirmed formations; it must not hide confirmed or invalidated events.
+        // unconfirmed formations.
         if (status == Status.INVALIDATED || status == Status.BREAKOUT || status == Status.BREAKDOWN || status == Status.FAILED_BREAKOUT || status == Status.FAILED_BREAKDOWN) return true
         val signedDistancePct = (price - trigger) / trigger * 100.0
         return when (direction) {
@@ -1439,13 +1450,15 @@ internal object ChartPatternEngine {
             Direction.BEARISH -> if (price > detection.upperBoundary) return Status.DETECTED
             Direction.NEUTRAL -> Unit
         }
-        // Intrabar neckline crossing is a provisional event, never a Ready state.
-        if ((detection.direction == Direction.BULLISH && price >= trigger) ||
-            (detection.direction == Direction.BEARISH && price <= trigger)) return Status.DETECTED
-        if (extensionPct > MAX_READY_DISTANCE_PCT) return Status.DETECTED
+        // A live quote crossing is still provisional until the selected
+        // timeframe candle closes. Keep it in the corresponding READY state;
+        // only lifecycleStatus() over completed candles may emit BREAKOUT or
+        // BREAKDOWN. Once crossed, do not apply the pre-breakout distance cap.
         return when (detection.direction) {
-            Direction.BULLISH -> Status.READY_TO_BREAK_OUT
-            Direction.BEARISH -> Status.READY_TO_BREAK_DOWN
+            Direction.BULLISH -> if (price >= trigger || extensionPct <= MAX_READY_DISTANCE_PCT)
+                Status.READY_TO_BREAK_OUT else Status.DETECTED
+            Direction.BEARISH -> if (price <= trigger || extensionPct <= MAX_READY_DISTANCE_PCT)
+                Status.READY_TO_BREAK_DOWN else Status.DETECTED
             Direction.NEUTRAL -> Status.DETECTED
         }
     }
