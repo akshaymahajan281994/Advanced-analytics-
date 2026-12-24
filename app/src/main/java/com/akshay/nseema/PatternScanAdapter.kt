@@ -90,11 +90,28 @@ internal object PatternScanAdapter {
         return CandleBatch(unique, rejected, sorted.size - unique.size)
     }
 
+    internal fun shouldIncludeDetection(
+        detection: ChartPatternEngine.Detection,
+        includeAwayFromTrigger: Boolean
+    ): Boolean {
+        if (includeAwayFromTrigger) return true
+        val trigger = detection.neckline?.takeIf { it.isFinite() && it > 0.0 } ?: when (detection.direction) {
+            ChartPatternEngine.Direction.BULLISH -> detection.upperBoundary
+            ChartPatternEngine.Direction.BEARISH -> detection.lowerBoundary
+            ChartPatternEngine.Direction.NEUTRAL -> if (kotlin.math.abs(detection.upperBoundary-detection.latestClose) <=
+                kotlin.math.abs(detection.latestClose-detection.lowerBoundary)) detection.upperBoundary else detection.lowerBoundary
+        }
+        return ChartPatternEngine.isDisplayEligible(
+            detection.status, detection.direction, detection.latestClose, trigger, detection.pattern
+        )
+    }
+
     fun detect(
         symbol: String,
         timeframe: String,
         batch: CandleBatch,
-        ltp: Double
+        ltp: Double,
+        includeAwayFromTrigger: Boolean = false
     ): List<StockDetection> {
         if (batch.candles.size < ChartPatternEngine.MIN_HISTORY_BARS) return emptyList()
         val candlePatterns = CandlestickPatternEngine.detect(
@@ -107,14 +124,10 @@ internal object PatternScanAdapter {
         // latest completed OHLC candle. LTP is carried separately for display and
         // intrabar context; it must never promote a setup into BREAKOUT/BREAKDOWN.
         val livePrice = ltp.takeIf { it.isFinite() && it > 0.0 } ?: batch.candles.last().close
-        return ChartPatternEngine.detect(batch.candles, timeframe=timeframe).mapNotNull { d ->
-            val trigger = d.neckline?.takeIf { it.isFinite() && it > 0.0 } ?: when (d.direction) {
-                ChartPatternEngine.Direction.BULLISH -> d.upperBoundary
-                ChartPatternEngine.Direction.BEARISH -> d.lowerBoundary
-                ChartPatternEngine.Direction.NEUTRAL -> if (kotlin.math.abs(d.upperBoundary-d.latestClose) <=
-                    kotlin.math.abs(d.latestClose-d.lowerBoundary)) d.upperBoundary else d.lowerBoundary
-            }
-            if (!ChartPatternEngine.isDisplayEligible(d.status, d.direction, d.latestClose, trigger, d.pattern)) null
+        return ChartPatternEngine.detect(
+            batch.candles, timeframe=timeframe, includeAwayFromTrigger=includeAwayFromTrigger
+        ).mapNotNull { d ->
+            if (!shouldIncludeDetection(d, includeAwayFromTrigger)) null
             else StockDetection(symbol, timeframe, d, livePrice, latestCandlePatterns)
         }
             .groupBy { listOf(it.symbol, it.timeframe, it.detection.pattern.name, it.detection.direction.name, it.detection.status.name).joinToString("|") }

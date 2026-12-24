@@ -3626,9 +3626,9 @@ private fun homeStockSearch(){
   val titleRow=LinearLayout(this).apply{orientation=0;gravity=Gravity.CENTER_VERTICAL}
   val titleCol=LinearLayout(this).apply{orientation=1}
   titleCol.addView(txt("Chart Patterns",17f,ink(),true))
-  titleCol.addView(txt("Confirmed breakouts and stocks approaching breakout triggers",10f,muted()))
+  titleCol.addView(txt("Full pattern discovery · confirmed signals and developing structures",10f,muted()))
   titleRow.addView(titleCol,LinearLayout.LayoutParams(0,-2,1f))
-  titleRow.addView(txt("ⓘ",19f,accent,true).apply{gravity=Gravity.CENTER;setPadding(dp(8),dp(5),dp(8),dp(5));setOnClickListener{themedDialog().setTitle("Breakout criteria").setMessage("This screen separates confirmed bullish breakouts and bearish breakdowns from formations approaching their respective trigger levels. Near-trigger candidates are not confirmed signals.").setPositiveButton("Got it",null).show()}},LinearLayout.LayoutParams(dp(38),dp(34)))
+  titleRow.addView(txt("ⓘ",19f,accent,true).apply{gravity=Gravity.CENTER;setPadding(dp(8),dp(5),dp(8),dp(5));setOnClickListener{themedDialog().setTitle("Pattern discovery").setMessage("The scanner discovers structurally valid chart formations independently of trigger distance. Ready and confirmed tabs remain trading-signal views; Detected · Not Yet Classified contains valid formations that are not currently near a trigger. Stale or structurally invalidated formations are still excluded.").setPositiveButton("Got it",null).show()}},LinearLayout.LayoutParams(dp(38),dp(34)))
   content.addView(titleRow)
   val timeframeOptions=listOf("30 Min","1 Hour","2 Hour","4 Hour","Daily","Weekly","Monthly")
   var patternScanButton:TextView?=null
@@ -3728,7 +3728,10 @@ private fun homeStockSearch(){
        rejectedCandleRows+=candleBatch.rejectedRows
        duplicateCandleRows+=candleBatch.duplicateRows
        if(candleBatch.candles.size<ChartPatternEngine.MIN_HISTORY_BARS)shortHistory++
-       val analytical=PatternScanAdapter.detect(stock.symbol,scanTimeframe,candleBatch,0.0)
+       // Discover valid structures independently of the active signal distance band.
+       val analytical=PatternScanAdapter.detect(
+        stock.symbol,scanTimeframe,candleBatch,0.0,includeAwayFromTrigger=true
+       )
        // Register latest-bar candlestick patterns independently. They remain
        // descriptive observations, never trade triggers or simulation entries.
        PatternScanAdapter.detectCandlestick(candleBatch).forEach{candlePattern->
@@ -4084,7 +4087,7 @@ private fun homeStockSearch(){
    }
    val detected=patternSetups.filter{it.status=="Detected"}.sortedByDescending{it.qualityScore}
    if(detected.isNotEmpty()||patternCandidates.isNotEmpty()){
-    heading("Detected · Not Yet Classified","Confirmed pattern geometry, but not classified as Ready or Breakout/Breakdown. Each card shows latest saved price, neckline and distance from the 1% readiness band. Quality is a structure score, not breakout probability.")
+    heading("Detected · Not Yet Classified","All currently valid formations, including those outside the 1% readiness band. Ready and confirmed signals remain separate. Quality is a structure score, not breakout probability.")
     detected.take(200).forEach{setup->
      val bullish=setup.direction.equals("Bullish",true)
      val price=setup.ltp?.takeIf{it.isFinite()&&it>0.0}

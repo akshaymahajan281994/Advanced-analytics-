@@ -343,4 +343,23 @@ class PatternScanAdapterTest {
         assertEquals(102.0, completed.single().optDouble(2), 0.0)
     }
 
+
+    @Test fun discoveryModeRetainsStructurallyValidPatternsOutsideSignalDistanceBand() {
+        val detection = ChartPatternEngine.Detection(
+            pattern = ChartPatternEngine.PatternType.DOUBLE_BOTTOM,
+            direction = ChartPatternEngine.Direction.BULLISH,
+            status = ChartPatternEngine.Status.DETECTED,
+            startIndex = 10, endIndex = 30,
+            startTimestamp = 10L, detectedTimestamp = 30L,
+            upperBoundary = 110.0, lowerBoundary = 90.0, neckline = 100.0,
+            latestClose = 95.0, atr = 2.0,
+            upperDistancePct = 15.8, lowerDistancePct = 5.2,
+            upperDistanceAtr = 7.5, lowerDistanceAtr = 2.5,
+            proximityLabel = "Away from trigger", volumeRatio = null,
+            swingPoints = emptyList()
+        )
+        assertTrue(!PatternScanAdapter.shouldIncludeDetection(detection, includeAwayFromTrigger = false))
+        assertTrue(PatternScanAdapter.shouldIncludeDetection(detection, includeAwayFromTrigger = true))
+    }
+
 }
