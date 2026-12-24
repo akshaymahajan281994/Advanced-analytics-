@@ -11,6 +11,37 @@ import java.time.ZoneId
 internal object PatternTimeframeRules {
     private val marketZone: ZoneId = ZoneId.of("Asia/Kolkata")
 
+    // NSE Capital Market segment weekday holidays for 2026 (NSE circular
+    // NSE/CMTR/71775, as amended by the 15-Jan-2026 election holiday notice).
+    // Callers can supply refreshed dates to avoid baking future calendars into
+    // the app release.
+    private val nseHolidays2026 = setOf(
+        LocalDate.parse("2026-01-15"), LocalDate.parse("2026-01-26"),
+        LocalDate.parse("2026-03-03"), LocalDate.parse("2026-03-26"),
+        LocalDate.parse("2026-03-31"), LocalDate.parse("2026-04-03"),
+        LocalDate.parse("2026-04-14"), LocalDate.parse("2026-05-01"),
+        LocalDate.parse("2026-05-28"), LocalDate.parse("2026-06-26"),
+        LocalDate.parse("2026-09-14"), LocalDate.parse("2026-10-02"),
+        LocalDate.parse("2026-10-20"), LocalDate.parse("2026-11-10"),
+        LocalDate.parse("2026-11-24"), LocalDate.parse("2026-12-25")
+    )
+
+    fun isTradingDay(date: LocalDate, holidays: Set<LocalDate> = nseHolidays2026): Boolean =
+        date.dayOfWeek != java.time.DayOfWeek.SATURDAY &&
+            date.dayOfWeek != java.time.DayOfWeek.SUNDAY && date !in holidays
+
+    fun previousTradingDay(date: LocalDate, holidays: Set<LocalDate> = nseHolidays2026): LocalDate {
+        var day = date
+        while (!isTradingDay(day, holidays)) day = day.minusDays(1)
+        return day
+    }
+
+    fun nextTradingDay(date: LocalDate, holidays: Set<LocalDate> = nseHolidays2026): LocalDate {
+        var day = date
+        while (!isTradingDay(day, holidays)) day = day.plusDays(1)
+        return day
+    }
+
     data class Spec(val unit: String, val interval: Int, val cacheUnit: String)
 
     fun spec(label: String): Spec = when (label) {
@@ -41,8 +72,7 @@ internal object PatternTimeframeRules {
         val local = now.atZoneSameInstant(marketZone)
         val date = local.toLocalDate()
         val time = local.toLocalTime()
-        if (date.dayOfWeek == java.time.DayOfWeek.SATURDAY ||
-            date.dayOfWeek == java.time.DayOfWeek.SUNDAY ||
+        if (!isTradingDay(date) ||
             time.isBefore(java.time.LocalTime.of(9, 15)) ||
             !time.isBefore(java.time.LocalTime.of(15, 30))) return null
 
@@ -83,6 +113,7 @@ internal object PatternTimeframeRules {
                         else -> 60L
                     }
                     val localStart = start.atZoneSameInstant(marketZone)
+                    if (!isTradingDay(localStart.toLocalDate())) return false
                     val sessionClose = localStart.toLocalDate().atTime(15, 30).atZone(marketZone).toOffsetDateTime()
                     // NSE's final intraday bar is truncated at 15:30, not at
                     // the nominal 16:00/17:15 end of a 1h/2h/4h interval.
@@ -93,19 +124,17 @@ internal object PatternTimeframeRules {
                 "Weekly" -> {
                     val date = LocalDate.parse(timestamp.take(10))
                     val localNow = now.atZoneSameInstant(marketZone)
-                    val fridayClose = date.with(java.time.temporal.TemporalAdjusters.nextOrSame(java.time.DayOfWeek.FRIDAY))
-                        .atTime(java.time.LocalTime.of(15, 30)).atZone(marketZone)
-                    !localNow.isBefore(fridayClose)
+                    val weekEnd = date.with(java.time.temporal.TemporalAdjusters.nextOrSame(java.time.DayOfWeek.SUNDAY))
+                    val lastTradingDay = previousTradingDay(weekEnd)
+                    val weekClose = lastTradingDay.atTime(15, 30).atZone(marketZone)
+                    !localNow.isBefore(weekClose)
                 }
                 "Monthly" -> {
                     val date = LocalDate.parse(timestamp.take(10))
                     val localNow = now.atZoneSameInstant(marketZone)
-                    var lastWeekday = date.withDayOfMonth(date.lengthOfMonth())
-                    while (lastWeekday.dayOfWeek == java.time.DayOfWeek.SATURDAY ||
-                        lastWeekday.dayOfWeek == java.time.DayOfWeek.SUNDAY) {
-                        lastWeekday = lastWeekday.minusDays(1)
-                    }
-                    val monthClose = lastWeekday.atTime(java.time.LocalTime.of(15, 30)).atZone(marketZone)
+                    val monthEnd = date.withDayOfMonth(date.lengthOfMonth())
+                    val lastTradingDay = previousTradingDay(monthEnd)
+                    val monthClose = lastTradingDay.atTime(15, 30).atZone(marketZone)
                     !localNow.isBefore(monthClose)
                 }
                 else -> {
@@ -113,9 +142,8 @@ internal object PatternTimeframeRules {
                     val localNow = now.atZoneSameInstant(marketZone)
                     val today = localNow.toLocalDate()
                     date.isBefore(today) || (date == today &&
-                        !localNow.toLocalTime().isBefore(java.time.LocalTime.of(15, 30)) &&
-                        today.dayOfWeek != java.time.DayOfWeek.SATURDAY &&
-                        today.dayOfWeek != java.time.DayOfWeek.SUNDAY)
+                        isTradingDay(today) &&
+                        !localNow.toLocalTime().isBefore(java.time.LocalTime.of(15, 30)))
                 }
             }
         } catch (_: Exception) {
