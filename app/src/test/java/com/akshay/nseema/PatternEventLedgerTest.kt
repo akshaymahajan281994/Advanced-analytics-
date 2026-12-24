@@ -1,0 +1,52 @@
+package com.akshay.nseema
+
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class PatternEventLedgerTest {
+    private fun snapshot(t: Long, close: Double, high: Double = close, low: Double = close, valid: Boolean = true) =
+        PatternEventLedger.Snapshot("PAT-1", 1, t, close, 105.0, 95.0, high, low, valid)
+
+    @Test fun distinguishesWickCrossFromCloseConfirmedBreakout() {
+        var events = PatternEventLedger.append(emptyList(), snapshot(1, 100.0))
+        events = PatternEventLedger.append(events, snapshot(2, 103.0, high = 106.0))
+        assertTrue(events.any { it.type == PatternEventLedger.EventType.INTRABAR_UPPER_CROSS })
+        assertTrue(events.none { it.type == PatternEventLedger.EventType.CONFIRMED_BREAKOUT })
+        events = PatternEventLedger.append(events, snapshot(3, 106.0, high = 107.0))
+        assertTrue(events.any { it.type == PatternEventLedger.EventType.CONFIRMED_BREAKOUT })
+    }
+
+    @Test fun preservesBreakoutWhenPriceLaterReturnsInside() {
+        var events = PatternEventLedger.append(emptyList(), snapshot(1, 100.0))
+        events = PatternEventLedger.append(events, snapshot(2, 106.0))
+        events = PatternEventLedger.append(events, snapshot(3, 102.0))
+        assertEquals(1, events.count { it.type == PatternEventLedger.EventType.CONFIRMED_BREAKOUT })
+        assertEquals(PatternEventLedger.EventType.RETURNED_INSIDE, events.last().type)
+    }
+
+    @Test fun invalidationAndExpiryAreExplicit() {
+        var events = PatternEventLedger.append(emptyList(), snapshot(1, 100.0))
+        events = PatternEventLedger.append(events, snapshot(2, 100.0, valid = false))
+        assertEquals(PatternEventLedger.EventType.INVALIDATED, events.last().type)
+        val expired = PatternEventLedger.expire(
+            PatternEventLedger.append(emptyList(), snapshot(1, 100.0)), 10, 100.0
+        )
+        assertEquals(PatternEventLedger.EventType.EXPIRED_UNRESOLVED, expired.last().type)
+    }
+    @Test fun aFormationCannotEmitTheSameBreakoutAgainAfterReturningInside() {
+        var events = PatternEventLedger.append(emptyList(), snapshot(1, 100.0))
+        events = PatternEventLedger.append(events, snapshot(2, 106.0))
+        events = PatternEventLedger.append(events, snapshot(3, 102.0))
+        events = PatternEventLedger.append(events, snapshot(4, 106.0))
+        assertEquals(1, events.count { it.type == PatternEventLedger.EventType.CONFIRMED_BREAKOUT })
+    }
+
+    @Test fun repeatedIntrabarPollingDoesNotDuplicateWickEvents() {
+        var events = PatternEventLedger.append(emptyList(), snapshot(1, 100.0))
+        events = PatternEventLedger.append(events, snapshot(2, 103.0, high = 106.0))
+        events = PatternEventLedger.append(events, snapshot(3, 103.5, high = 107.0))
+        assertEquals(1, events.count { it.type == PatternEventLedger.EventType.INTRABAR_UPPER_CROSS })
+    }
+
+}
