@@ -3566,7 +3566,31 @@ private fun homeStockSearch(){
     // merely because its unfinished geometry no longer qualifies as a pattern.
     val showProvisional=liveBatch!=null
     val displayBatch=liveBatch?:provisionalBatch?:batch
-    val detection=provisionalDetection?:confirmedDetection?:throw IllegalStateException("No matching confirmed or developing formation in the latest Upstox candles.")
+    val detection=provisionalDetection?:confirmedDetection?:selectedSetup?.let{setup->
+     val type=ChartPatternEngine.PatternType.values().firstOrNull{candidate->
+      candidate.name.replace('_',' ').equals(pattern.removePrefix("Possible ").trim(),true)
+     }?:throw IllegalStateException("Saved setup has no supported chart pattern type: "+pattern)
+     val bullish=setup.direction.equals("Bullish",true)
+     val upper=maxOf(setup.neckline,setup.target,setup.invalidationLevel).takeIf{it.isFinite()&&it>0.0}
+      ?:throw IllegalStateException("Saved setup has invalid price boundaries.")
+     val lower=minOf(setup.neckline,setup.target,setup.invalidationLevel).takeIf{it.isFinite()&&it>0.0}
+      ?:throw IllegalStateException("Saved setup has invalid price boundaries.")
+     val first=displayBatch.candles.first()
+     val last=displayBatch.candles.last()
+     ChartPatternEngine.Detection(
+      pattern=type,direction=if(bullish)ChartPatternEngine.Direction.BULLISH else ChartPatternEngine.Direction.BEARISH,
+      status=if(bullish)ChartPatternEngine.Status.READY_TO_BREAK_OUT else ChartPatternEngine.Status.READY_TO_BREAK_DOWN,
+      startIndex=0,endIndex=displayBatch.candles.lastIndex,startTimestamp=first.timestamp,detectedTimestamp=last.timestamp,
+      upperBoundary=upper,lowerBoundary=lower,neckline=setup.neckline,latestClose=last.close,
+      atr=setup.atr.takeIf{it.isFinite()&&it>0.0}?:last.high-last.low,
+      upperDistancePct=kotlin.math.abs(upper-last.close)/last.close*100.0,
+      lowerDistancePct=kotlin.math.abs(last.close-lower)/last.close*100.0,
+      upperDistanceAtr=kotlin.math.abs(upper-last.close)/(setup.atr.takeIf{it>0.0}?:1.0),
+      lowerDistanceAtr=kotlin.math.abs(last.close-lower)/(setup.atr.takeIf{it>0.0}?:1.0),
+      proximityLabel="Saved scanner structure",volumeRatio=null,swingPoints=emptyList(),
+      qualityScore=setup.qualityScore,timeframe=tf
+     )
+    }?:throw IllegalStateException("No matching confirmed or developing formation in the latest Upstox candles.")
     runOnUiThread{
      if(isFinishing)return@runOnUiThread
      val chart=PatternChartOverlayView(
