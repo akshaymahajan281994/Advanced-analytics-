@@ -128,4 +128,34 @@ class PatternHistoricalValidationEngineTest {
         assertFalse(report.holdoutSufficient)
         assertEquals(null, report.holdout.directionalPrecisionPct)
     }
+
+    @Test fun sameBarTouchesOfBothBoundariesAreMarkedAmbiguous() {
+        val input = candles().toMutableList()
+        input[33] = input[33].copy(high = 106.0, low = 94.0, close = 100.0)
+        val report = PatternHistoricalValidationEngine.replay(
+            candles = input, horizonBars = 5, trainingFraction = 0.70,
+            minimumHoldoutEvents = 1
+        ) { prefix ->
+            val index = prefix.lastIndex
+            if (index != 32) emptyList() else listOf(
+                ChartPatternEngine.Detection(
+                    pattern = ChartPatternEngine.PatternType.DOUBLE_BOTTOM,
+                    direction = ChartPatternEngine.Direction.BULLISH,
+                    status = ChartPatternEngine.Status.DETECTED,
+                    startIndex = index, endIndex = index,
+                    startTimestamp = prefix[index].timestamp,
+                    detectedTimestamp = prefix[index].timestamp,
+                    upperBoundary = 105.0, lowerBoundary = 95.0,
+                    neckline = 105.0, latestClose = prefix[index].close,
+                    atr = 1.0, upperDistancePct = 5.0, lowerDistancePct = 5.0,
+                    upperDistanceAtr = 5.0, lowerDistanceAtr = 5.0,
+                    proximityLabel = "Distant", volumeRatio = null, swingPoints = emptyList()
+                )
+            )
+        }
+        assertEquals(1, report.training.sameBar)
+        assertEquals(PatternHistoricalValidationEngine.Outcome.SAME_BAR,
+            report.training.events.single().outcome)
+    }
+
 }
