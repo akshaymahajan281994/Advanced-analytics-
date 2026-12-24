@@ -511,7 +511,7 @@ private fun patternCacheKey(universe:String=patternUniverse,tf:String=patternTim
   }.sortedWith(compareBy<PatternTradeSetup>{when(it.status){"Ready to Break Out","Ready to Break Down"->0;"Breakout","Breakdown"->1;else->2}}.thenBy{it.symbol}.thenBy{it.pattern}.thenBy{it.neckline})
  }
  private fun countedPatternSetups(items:List<PatternTradeSetup>):List<PatternTradeSetup> =
-  deduplicatePatternSetups(items).filter{PatternScanAdapter.isCountedSetupStatus(it.status)}
+  deduplicatePatternSetups(items).filter{PatternScanAdapter.isCountedSetupStatus(it.status)&&it.targetLifecycleStatus!="ACHIEVED"}
  private fun savePatternResults(){savePatternResultsFor(patternUniverse,patternTimeframe,patternSetups,patternCandidates,patternStatus)}
  private fun savePatternResultsFor(universe:String,tf:String,setupsList:List<PatternTradeSetup>,candidateList:List<Pair<String,String>>,status:String){
   val setups=org.json.JSONArray()
@@ -4037,7 +4037,7 @@ private fun homeStockSearch(){
   signalKeys.forEach{status->
    if(patternSignalFilter!="All signals"&&!patternSignalFilter.equals(status,true))return@forEach
    heading(status,statusDescriptions[status]?: "Analytical chart-pattern status.")
-   val matches=patternSetups.filter{it.status.equals(status,true)}.sortedBy{it.symbol}
+   val matches=patternSetups.filter{it.status.equals(status,true)&&(!(status=="Breakout"||status=="Breakdown")||it.targetLifecycleStatus!="ACHIEVED")}.sortedBy{it.symbol}
    if(matches.isEmpty())patternEmpty("No stocks in this status","No detections currently match this status for the selected index and timeframe.")
    else matches.take(100).forEach{setup->
     val bullish=setup.direction.equals("Bullish",true)
@@ -4045,6 +4045,14 @@ private fun homeStockSearch(){
    }
   }
   if(patternSignalFilter=="All signals"){
+   val achieved=patternSetups.filter{(it.status=="Breakout"||it.status=="Breakdown")&&it.targetLifecycleStatus=="ACHIEVED"}.sortedBy{it.symbol}
+   if(achieved.isNotEmpty()){
+    heading("Achieved Targets","Completed measured-move targets · retained for historical review, excluded from active breakout/breakdown lists and active signal counts.")
+    achieved.take(200).forEach{setup->
+     addSignalCard(setup.symbol,setup.pattern,setup.direction.equals("Bullish",true),false,
+      setup.ltp?:0.0,setup.neckline,0.0,setup.invalidationLevel,Double.NaN,Double.NaN,setup.status,setup)
+    }
+   }
    val negated=patternSetups.filter{it.status=="Negated"}.sortedByDescending{it.qualityScore}
    if(negated.isNotEmpty()){
     heading("Failed / Negated Patterns","A previously confirmed breakout or breakdown that a later completed candle closed back through its neckline. Retained for review, excluded from active signal counts.")
