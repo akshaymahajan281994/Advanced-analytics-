@@ -158,36 +158,30 @@ class PatternScanAdapterTest {
         assertEquals(1230.0, updated.candles.last().high, 0.0)
     }
 
-    @Test fun livePriceCreatesCurrentIntradayCandleWithoutProvisionalPatternBatch() {
-        val zone = java.time.ZoneId.of("Asia/Kolkata")
+    @Test fun livePriceDoesNotInventIntradayOhlcWhenExchangeRowIsMissing() {
         val previous = ChartPatternEngine.Candle(
-            java.time.LocalDate.of(2026, 12, 16).atTime(15, 0).atZone(zone).toInstant().toEpochMilli(),
+            java.time.LocalDate.of(2026, 12, 16).atTime(15, 0)
+                .atZone(java.time.ZoneId.of("Asia/Kolkata")).toInstant().toEpochMilli(),
             100.0, 105.0, 95.0, 102.0, 1000.0
         )
         val completed = PatternScanAdapter.CandleBatch(listOf(previous), 0, 0)
         val now = java.time.OffsetDateTime.parse("2026-12-17T10:31:00+05:30")
         listOf("30 Min", "1 Hour", "2 Hour", "4 Hour").forEach { timeframe ->
-            val updated = PatternScanAdapter.applyLivePrice(completed, null, timeframe, now, 110.0)
-            assertTrue("$timeframe should get an active candle even without a provisional pattern", updated != null)
-            assertEquals(2, updated!!.candles.size)
-            assertEquals(110.0, updated.candles.last().open, 0.0)
-            assertEquals(110.0, updated.candles.last().close, 0.0)
-            assertEquals(110.0, updated.candles.last().high, 0.0)
+            assertEquals(null, PatternScanAdapter.applyLivePrice(completed, null, timeframe, now, 110.0))
+            assertEquals(previous, completed.candles.single())
         }
     }
 
-    @Test fun livePriceCreatesCurrentMonthlyCandleWhenNoDevelopingRowExists() {
-        val zone = java.time.ZoneId.of("Asia/Kolkata")
+    @Test fun livePriceDoesNotInventMonthlyOhlcWhenExchangeRowIsMissing() {
         val previous = ChartPatternEngine.Candle(
-            java.time.LocalDate.of(2026, 11, 1).atStartOfDay(zone).toInstant().toEpochMilli(),
+            java.time.LocalDate.of(2026, 11, 1)
+                .atStartOfDay(java.time.ZoneId.of("Asia/Kolkata")).toInstant().toEpochMilli(),
             100.0, 105.0, 95.0, 102.0, 1000.0
         )
         val completed = PatternScanAdapter.CandleBatch(listOf(previous), 0, 0)
         val now = java.time.OffsetDateTime.parse("2026-12-17T10:31:00+05:30")
-        val updated = PatternScanAdapter.applyLivePrice(completed, null, "Monthly", now, 110.0)!!
-        assertEquals(2, updated.candles.size)
-        assertEquals(110.0, updated.candles.last().open, 0.0)
-        assertEquals(110.0, updated.candles.last().close, 0.0)
+        assertEquals(null, PatternScanAdapter.applyLivePrice(completed, null, "Monthly", now, 110.0))
+        assertEquals(previous, completed.candles.single())
     }
 
     @Test fun liveCandleRolloverCreatesNewBarAtEveryIntradayBoundary() {
@@ -206,11 +200,9 @@ class PatternScanAdapterTest {
         )
         cases.forEach { (timeframe, timestamp) ->
             val now = java.time.OffsetDateTime.parse(timestamp)
-            val updated = PatternScanAdapter.applyLivePrice(completed, null, timeframe, now, 111.0)!!
-            assertEquals("$timeframe retains the prior completed candle", previous, updated.candles.first())
-            assertEquals("$timeframe appends exactly one new active candle", 2, updated.candles.size)
-            assertEquals("$timeframe uses first observed price as open", 111.0, updated.candles.last().open, 0.0)
-            assertEquals(111.0, updated.candles.last().close, 0.0)
+            assertEquals("$timeframe must not synthesize an OHLC bar from LTP", null,
+                PatternScanAdapter.applyLivePrice(completed, null, timeframe, now, 111.0))
+            assertEquals(previous, completed.candles.single())
         }
     }
 
@@ -227,13 +219,10 @@ class PatternScanAdapterTest {
             "Monthly" to "2026-12-17T10:00:00+05:30"
         )
         cases.forEach { (timeframe, timestamp) ->
-            val updated = PatternScanAdapter.applyLivePrice(
+            assertEquals(null, PatternScanAdapter.applyLivePrice(
                 completed, null, timeframe, java.time.OffsetDateTime.parse(timestamp), 111.0
-            )!!
-            assertEquals(2, updated.candles.size)
-            assertEquals(previous, updated.candles.first())
-            assertEquals(111.0, updated.candles.last().open, 0.0)
-            assertEquals(111.0, updated.candles.last().close, 0.0)
+            ))
+            assertEquals(previous, completed.candles.single())
         }
     }
 
@@ -335,6 +324,20 @@ class PatternScanAdapterTest {
             PatternScanAdapter.applyLiveLifecycle(bull, 100.5).status)
         assertEquals(ChartPatternEngine.Status.READY_TO_BREAK_DOWN,
             PatternScanAdapter.applyLiveLifecycle(bear, 89.5).status)
+    }
+
+    @Test fun mergeDeduplicatesEquivalentOffsetTimestampsAfterEpochCanonicalisation() {
+        val current = JSONArray().put("2026-12-23T09:15:00+05:30")
+            .put(100).put(102).put(99).put(101).put(500)
+        val historical = JSONArray().put("2026-12-23T03:45:00Z")
+            .put(100).put(101).put(98).put(99).put(400)
+        val now = java.time.OffsetDateTime.parse("2026-12-23T10:00:00+05:30")
+        val (completed, developing) = PatternScanAdapter.splitCompletedAndDevelopingRows(
+            listOf(historical), listOf(current), "30 Min", now
+        )
+        assertEquals(1, developing.size)
+        assertEquals("2026-12-23T09:15:00+05:30", developing.single().optString(0))
+        assertTrue(completed.isEmpty())
     }
 
 }

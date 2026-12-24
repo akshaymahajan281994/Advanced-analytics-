@@ -55,18 +55,22 @@ internal object PatternScanAdapter {
     }
 
 
+    private fun canonicalTimestampMillis(timestampText: String): Long? = runCatching {
+        java.time.OffsetDateTime.parse(timestampText).toInstant().toEpochMilli()
+    }.getOrElse {
+        runCatching {
+            java.time.LocalDate.parse(timestampText.take(10))
+                .atStartOfDay(java.time.ZoneId.of("Asia/Kolkata")).toInstant().toEpochMilli()
+        }.getOrNull()
+    }
+
     fun parseCompletedRows(rows: List<JSONArray>, nowMillis: Long): CandleBatch {
         val parsed = mutableListOf<ChartPatternEngine.Candle>()
         var rejected = 0
         rows.forEach { row ->
             try {
                 val timestampText = row.optString(0)
-                val timestamp = runCatching {
-                    java.time.OffsetDateTime.parse(timestampText).toInstant().toEpochMilli()
-                }.getOrElse {
-                    java.time.LocalDate.parse(timestampText.take(10))
-                        .atStartOfDay(java.time.ZoneId.of("Asia/Kolkata")).toInstant().toEpochMilli()
-                }
+                val timestamp = canonicalTimestampMillis(timestampText) ?: throw IllegalArgumentException("Invalid candle timestamp")
                 val candle = ChartPatternEngine.Candle(
                     timestamp = timestamp,
                     open = row.optDouble(1, Double.NaN),
@@ -173,8 +177,14 @@ internal object PatternScanAdapter {
         // Prefer the current-session feed on duplicate timestamps: it is
         // the fresher OHLC representation of today's candle.
         val merged = (currentSessionRows + historicalRows)
-            .distinctBy { it.optString(0) }
-            .sortedBy { it.optString(0) }
+            .withIndex()
+            .distinctBy { (_, row) ->
+                canonicalTimestampMillis(row.optString(0)) ?: "invalid:${row.optString(0)}"
+            }
+            .sortedWith(compareBy<IndexedValue<JSONArray>> {
+                canonicalTimestampMillis(it.value.optString(0)) ?: Long.MAX_VALUE
+            }.thenBy { it.index })
+            .map { it.value }
         val completed = merged.filter {
             PatternTimeframeRules.isCompletedRow(it.optString(0), timeframe, now)
         }
@@ -198,12 +208,8 @@ internal object PatternScanAdapter {
         val openRows = rows.filterNot { PatternTimeframeRules.isCompletedRow(it.optString(0), timeframe, now) }
         val candidate = openRows.mapNotNull { row ->
             runCatching {
-                val timestamp = runCatching {
-                    java.time.OffsetDateTime.parse(row.optString(0)).toInstant().toEpochMilli()
-                }.getOrElse {
-                    java.time.LocalDate.parse(row.optString(0).take(10))
-                        .atStartOfDay(java.time.ZoneId.of("Asia/Kolkata")).toInstant().toEpochMilli()
-                }
+                val timestamp = canonicalTimestampMillis(row.optString(0))
+                    ?: throw IllegalArgumentException("Invalid developing candle timestamp")
                 ChartPatternEngine.Candle(
                     timestamp, row.optDouble(1, Double.NaN), row.optDouble(2, Double.NaN),
                     row.optDouble(3, Double.NaN), row.optDouble(4, Double.NaN),
@@ -243,10 +249,10 @@ internal object PatternScanAdapter {
     }
 
     /**
-     * Merge the current quote into the one active market-period candle.
-     * Completed history is immutable. If Upstox has not supplied the developing
-     * bar yet, the first observed live trade seeds its open/high/low/close;
-     * it is never fabricated from the previous period's close.
+     * Merge the current quote only into an exchange-supplied developing candle.
+     * Completed history is immutable. If the exchange has not supplied an OHLC
+     * row for the active period, return no provisional candle rather than
+     * fabricating open/high/low from a single last-traded price.
      */
     fun applyLivePrice(
         completed: CandleBatch,
@@ -258,29 +264,15 @@ internal object PatternScanAdapter {
         if (ltp == null || !ltp.isFinite() || ltp <= 0.0) return developing
         val activeTimestamp = PatternTimeframeRules.activeCandleStartMillis(timeframe, now)
             ?: return developing
-        val source = developing ?: completed
+        val source = developing ?: return null
         val existing = source.candles.lastOrNull()?.takeIf { candle ->
             candle.timestamp == activeTimestamp
-        }
-        val active = if (existing != null) {
-            existing.copy(
-                high = maxOf(existing.high, ltp),
-                low = minOf(existing.low, ltp),
-                close = ltp
-            )
-        } else {
-            // No OHLC row for this period yet: seed it with the first observed
-            // quote. The real opening price is retained whenever Upstox provides
-            // the developing OHLC row.
-            ChartPatternEngine.Candle(
-                timestamp = activeTimestamp,
-                open = ltp,
-                high = ltp,
-                low = ltp,
-                close = ltp,
-                volume = 0.0
-            )
-        }
+        } ?: return source
+        val active = existing.copy(
+            high = maxOf(existing.high, ltp),
+            low = minOf(existing.low, ltp),
+            close = ltp
+        )
         val merged = (source.candles.filterNot { it.timestamp == activeTimestamp } + active)
             .sortedBy { it.timestamp }
         return CandleBatch(merged, source.rejectedRows, source.duplicateRows)
