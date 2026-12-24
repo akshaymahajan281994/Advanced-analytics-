@@ -453,7 +453,13 @@ internal object ChartPatternEngine {
                 val handleDepth = rim - handleLow
                 val handleRange = handleHigh - handleLow
                 val handleDrift = (handleBars.last().close - handleBars.first().close) / rim
+                val handleStartDistance = abs(handleBars.first().close - rim)
+                val handleCloseToRim = handleBars.last().close >= rim - depth * 0.30
+                // A handle must begin near the right rim and consolidate shallowly.
+                // This rejects a steep V-shaped recovery/continuation leg masquerading
+                // as the handle simply because its final range happens to be narrow.
                 if (handleDepth < atr * 0.25 || handleDepth > depth * 0.35 ||
+                    handleStartDistance > max(atr * 1.5, rim * 0.025) || !handleCloseToRim ||
                     handleLow < rim - depth * 0.35 || handleHigh > rim + atr * 0.35 ||
                     handleRange > max(depth * 0.45, atr * 1.8) || handleDrift > 0.015) continue
                 out += Candidate(PatternType.CUP_AND_HANDLE, Direction.BULLISH,
@@ -480,7 +486,11 @@ internal object ChartPatternEngine {
                 val handleDepth = handleHigh - rim
                 val handleRange = handleHigh - handleLow
                 val handleDrift = (handleBars.last().close - handleBars.first().close) / rim
+                val handleStartDistance = abs(handleBars.first().close - rim)
+                val handleCloseToRim = handleBars.last().close <= rim + depth * 0.30
+                // Bearish inverse handle mirrors the shallow right-rim pause.
                 if (handleDepth < atr * 0.25 || handleDepth > depth * 0.35 ||
+                    handleStartDistance > max(atr * 1.5, rim * 0.025) || !handleCloseToRim ||
                     handleHigh > rim + depth * 0.35 || handleLow < rim - atr * 0.35 ||
                     handleRange > max(depth * 0.45, atr * 1.8) || handleDrift < -0.015) continue
                 out += Candidate(PatternType.INVERSE_CUP_AND_HANDLE, Direction.BEARISH,
