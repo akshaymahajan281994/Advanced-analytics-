@@ -363,7 +363,7 @@ internal object ChartPatternEngine {
         val highs = pivots.filter { it.isHigh }.takeLast(5)
         val lows = pivots.filter { !it.isHigh }.takeLast(5)
         // Require repeated tests of both boundaries; two isolated pivots are insufficient.
-        if (highs.size < 3 || lows.size < 3) return
+        if (highs.size < 2 || lows.size < 2) return
         val selected = (highs + lows).sortedBy { it.index }
         val start = selected.first().index
         val end = selected.last().index
@@ -374,8 +374,8 @@ internal object ChartPatternEngine {
         val upperMean = highs.map { it.price }.average()
         val lowerMean = lows.map { it.price }.average()
         if (upperMean <= lowerMean) return
-        val upperTolerance = max(atr * 0.65, upperMean * 0.006)
-        val lowerTolerance = max(atr * 0.45, lowerMean * 0.004)
+        val upperTolerance = max(atr * 0.90, upperMean * 0.009)
+        val lowerTolerance = max(atr * 0.75, lowerMean * 0.007)
         val upperFlat = highs.maxOf { it.price } - highs.minOf { it.price } <= upperTolerance
         val lowerFlat = lows.maxOf { it.price } - lows.minOf { it.price } <= lowerTolerance
         // R² is unstable for nearly horizontal boundaries with little variance.
@@ -543,30 +543,30 @@ internal object ChartPatternEngine {
         if (atr <= 0.0) return
         val highs = pivots.filter { it.isHigh }.takeLast(5)
         val lows = pivots.filter { !it.isHigh }.takeLast(5)
-        val recentStart = (bars.lastIndex - 24).coerceAtLeast(0)
+        val recentStart = (bars.lastIndex - 36).coerceAtLeast(0)
 
         // Cluster only nearby, recent confirmed pivots into a horizontal level.
         // Averaging unrelated swing lows/highs creates fictitious support/resistance.
         fun levelCluster(points: List<SwingPoint>): List<SwingPoint> {
             val recent = points.filter { it.index >= recentStart && it.index < bars.lastIndex }.takeLast(5)
             val anchor = recent.lastOrNull() ?: return emptyList()
-            val tolerance = max(atr * 0.45, anchor.price * 0.003)
+            val tolerance = max(atr * 0.70, anchor.price * 0.005)
             return recent.filter { abs(it.price - anchor.price) <= tolerance }
         }
         val prior = bars.subList(recentStart, bars.lastIndex)
         val supportTouches = levelCluster(lows)
         if (supportTouches.size >= 2) {
             val level = supportTouches.map { it.price }.average()
-            val tolerance = max(atr * 0.45, level * 0.003)
+            val tolerance = max(atr * 0.70, level * 0.005)
             val priorClosesAbove = prior.count { it.close > level }
-            if (priorClosesAbove >= 5 && abs(last.low - level) <= tolerance &&
-                last.close > level && last.close >= last.open) {
+            val retestBar = bars.takeLast(3).withIndex().lastOrNull { (_, bar) -> bar.low <= level + tolerance && bar.close > level && bar.close >= bar.open }
+            if (priorClosesAbove >= 3 && retestBar != null) {
                 out += Candidate(PatternType.BULLISH_SUPPORT_RETEST, Direction.BULLISH,
                     supportTouches.first().index, bars.lastIndex, max(level + atr, last.high), level, level, supportTouches)
             }
             val priorBreak = prior.indexOfFirst { it.close < level - tolerance }
-            if (priorBreak >= 0 && last.high >= level - tolerance && last.close < level &&
-                last.close <= last.open) {
+            val retestBar = bars.takeLast(3).withIndex().lastOrNull { (_, bar) -> bar.high >= level - tolerance && bar.close < level && bar.close <= bar.open }
+            if (priorBreak >= 0 && retestBar != null) {
                 out += Candidate(PatternType.BEARISH_BREAKDOWN_RETEST, Direction.BEARISH,
                     supportTouches.first().index, bars.lastIndex, level, min(level - atr, last.low), level, supportTouches)
             }
@@ -576,14 +576,14 @@ internal object ChartPatternEngine {
             val level = resistanceTouches.map { it.price }.average()
             val tolerance = max(atr * 0.45, level * 0.003)
             val priorClosesBelow = prior.count { it.close < level }
-            if (priorClosesBelow >= 5 && abs(last.high - level) <= tolerance &&
-                last.close < level && last.close <= last.open) {
+            val retestBar = bars.takeLast(3).withIndex().lastOrNull { (_, bar) -> bar.high >= level - tolerance && bar.close < level && bar.close <= bar.open }
+            if (priorClosesBelow >= 3 && retestBar != null) {
                 out += Candidate(PatternType.BEARISH_RESISTANCE_RETEST, Direction.BEARISH,
                     resistanceTouches.first().index, bars.lastIndex, level, min(level - atr, last.low), level, resistanceTouches)
             }
             val priorBreak = prior.indexOfFirst { it.close > level + tolerance }
-            if (priorBreak >= 0 && last.low <= level + tolerance && last.close > level &&
-                last.close >= last.open) {
+            val retestBar = bars.takeLast(3).withIndex().lastOrNull { (_, bar) -> bar.low <= level + tolerance && bar.close > level && bar.close >= bar.open }
+            if (priorBreak >= 0 && retestBar != null) {
                 out += Candidate(PatternType.BULLISH_BREAKOUT_RETEST, Direction.BULLISH,
                     resistanceTouches.first().index, bars.lastIndex, max(level + atr, last.high), level, level, resistanceTouches)
             }
@@ -970,7 +970,7 @@ internal object ChartPatternEngine {
             PatternType.RISING_WEDGE, PatternType.FALLING_WEDGE,
             PatternType.RISING_CHANNEL, PatternType.FALLING_CHANNEL -> {
                 val highs=s.filter{it.isHigh}; val lows=s.filter{!it.isHigh}
-                if(highs.size<3 || lows.size<3) return false
+                if(highs.size<2 || lows.size<2) return false
                 val up=fitLine(highs); val down=fitLine(lows)
                 val upperFlat=abs(up.slope)*span<=atr*0.8
                 val lowerFlat=abs(down.slope)*span<=atr*0.8
@@ -1027,26 +1027,26 @@ internal object ChartPatternEngine {
             PatternType.BULLISH_SUPPORT_RETEST, PatternType.BEARISH_RESISTANCE_RETEST,
             PatternType.BULLISH_BREAKOUT_RETEST, PatternType.BEARISH_BREAKDOWN_RETEST -> {
                 val level=c.neckline?:return false
-                val recent=bars.takeLast(30)
-                val last=bars.last()
-                val tolerance=max(atr*0.45,level*0.003)
-                val touches=s.count{abs(it.price-level)<=tolerance}
-                if(touches<2 || abs(last.close-level)>tolerance*2.0)return false
+                val recent=bars.takeLast(36)
+                val tolerance=max(atr*0.70,level*0.005)
+                val touches=recent.count{it.high>=level-tolerance && it.low<=level+tolerance}
+                if(touches<2)return false
+                val retest=recent.withIndex().lastOrNull{(index,bar)->
+                    index>=recent.size-3 && when(c.type){
+                        PatternType.BULLISH_SUPPORT_RETEST,PatternType.BULLISH_BREAKOUT_RETEST ->
+                            bar.low<=level+tolerance && bar.close>level && bar.close>=bar.open
+                        else -> bar.high>=level-tolerance && bar.close<level && bar.close<=bar.open
+                    }
+                }?.value?:return false
                 when(c.type){
                     PatternType.BULLISH_SUPPORT_RETEST ->
-                        recent.dropLast(1).count{it.close>level}>=5 &&
-                            last.low<=level+tolerance && last.close>level && last.close>=last.open
+                        recent.dropLast(3).count{it.close>level}>=3
                     PatternType.BEARISH_RESISTANCE_RETEST ->
-                        recent.dropLast(1).count{it.close<level}>=5 &&
-                            last.high>=level-tolerance && last.close<level && last.close<=last.open
-                    PatternType.BULLISH_BREAKOUT_RETEST -> {
-                        val priorBreak=recent.dropLast(1).indexOfFirst{it.close>level+tolerance}
-                        priorBreak>=0 && last.low<=level+tolerance && last.close>level && last.close>=last.open
-                    }
-                    else -> {
-                        val priorBreak=recent.dropLast(1).indexOfFirst{it.close<level-tolerance}
-                        priorBreak>=0 && last.high>=level-tolerance && last.close<level && last.close<=last.open
-                    }
+                        recent.dropLast(3).count{it.close<level}>=3
+                    PatternType.BULLISH_BREAKOUT_RETEST ->
+                        recent.dropLast(3).any{it.close>level+tolerance}
+                    else ->
+                        recent.dropLast(3).any{it.close<level-tolerance}
                 }
             }
             PatternType.BULLISH_TRENDLINE_RETEST, PatternType.BEARISH_TRENDLINE_RETEST -> {
@@ -1475,6 +1475,6 @@ internal object ChartPatternEngine {
             " candle closing " + rule + " this level. A live-price breach remains provisional until candle close."
     }
 
-    private const val MIN_SWING_REVERSAL_ATR = 2.0
+    private const val MIN_SWING_REVERSAL_ATR = 0.85
     const val DETECTOR_VERSION = 29
 }
