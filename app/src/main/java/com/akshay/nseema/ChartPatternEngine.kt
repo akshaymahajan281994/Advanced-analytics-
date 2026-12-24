@@ -565,8 +565,8 @@ internal object ChartPatternEngine {
                     supportTouches.first().index, bars.lastIndex, max(level + atr, last.high), level, level, supportTouches)
             }
             val priorBreak = prior.indexOfFirst { it.close < level - tolerance }
-            val retestBar = bars.takeLast(3).withIndex().lastOrNull { (_, bar) -> bar.high >= level - tolerance && bar.close < level && bar.close <= bar.open }
-            if (priorBreak >= 0 && retestBar != null) {
+            val breakdownRetestBar = bars.takeLast(3).withIndex().lastOrNull { (_, bar) -> bar.high >= level - tolerance && bar.close < level && bar.close <= bar.open }
+            if (priorBreak >= 0 && breakdownRetestBar != null) {
                 out += Candidate(PatternType.BEARISH_BREAKDOWN_RETEST, Direction.BEARISH,
                     supportTouches.first().index, bars.lastIndex, level, min(level - atr, last.low), level, supportTouches)
             }
@@ -574,7 +574,7 @@ internal object ChartPatternEngine {
         val resistanceTouches = levelCluster(highs)
         if (resistanceTouches.size >= 2) {
             val level = resistanceTouches.map { it.price }.average()
-            val tolerance = max(atr * 0.45, level * 0.003)
+            val tolerance = max(atr * 0.70, level * 0.005)
             val priorClosesBelow = prior.count { it.close < level }
             val retestBar = bars.takeLast(3).withIndex().lastOrNull { (_, bar) -> bar.high >= level - tolerance && bar.close < level && bar.close <= bar.open }
             if (priorClosesBelow >= 3 && retestBar != null) {
@@ -582,8 +582,8 @@ internal object ChartPatternEngine {
                     resistanceTouches.first().index, bars.lastIndex, level, min(level - atr, last.low), level, resistanceTouches)
             }
             val priorBreak = prior.indexOfFirst { it.close > level + tolerance }
-            val retestBar = bars.takeLast(3).withIndex().lastOrNull { (_, bar) -> bar.low <= level + tolerance && bar.close > level && bar.close >= bar.open }
-            if (priorBreak >= 0 && retestBar != null) {
+            val breakoutRetestBar = bars.takeLast(3).withIndex().lastOrNull { (_, bar) -> bar.low <= level + tolerance && bar.close > level && bar.close >= bar.open }
+            if (priorBreak >= 0 && breakoutRetestBar != null) {
                 out += Candidate(PatternType.BULLISH_BREAKOUT_RETEST, Direction.BULLISH,
                     resistanceTouches.first().index, bars.lastIndex, max(level + atr, last.high), level, level, resistanceTouches)
             }
