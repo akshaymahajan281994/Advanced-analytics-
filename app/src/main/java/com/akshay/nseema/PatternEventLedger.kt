@@ -61,18 +61,24 @@ internal object PatternEventLedger {
         if (snapshot.intrabarLow < snapshot.lowerBoundary &&
             history.none { it.type == EventType.INTRABAR_LOWER_CROSS }) add(EventType.INTRABAR_LOWER_CROSS)
 
-        val firstConfirmed = history.firstOrNull {
-            it.type == EventType.CONFIRMED_BREAKOUT || it.type == EventType.CONFIRMED_BREAKDOWN
-        }
+        // Each completed close outside the range starts a new lifecycle cycle
+        // only after a completed close has returned inside. This preserves the
+        // original event while allowing later, genuinely new attempts to be logged.
         val confirmed = when {
             snapshot.close > snapshot.upperBoundary -> EventType.CONFIRMED_BREAKOUT
             snapshot.close < snapshot.lowerBoundary -> EventType.CONFIRMED_BREAKDOWN
             else -> null
         }
-        if (firstConfirmed == null && confirmed != null) {
+        val lastCycleEvent = history.lastOrNull { event ->
+            event.type == EventType.CONFIRMED_BREAKOUT ||
+                event.type == EventType.CONFIRMED_BREAKDOWN ||
+                event.type == EventType.RETURNED_INSIDE
+        }?.type
+        if (confirmed != null &&
+            lastCycleEvent !in setOf(EventType.CONFIRMED_BREAKOUT, EventType.CONFIRMED_BREAKDOWN)) {
             add(confirmed)
-        } else if (firstConfirmed != null && confirmed == null &&
-            latest != EventType.RETURNED_INSIDE) {
+        } else if (confirmed == null &&
+            lastCycleEvent in setOf(EventType.CONFIRMED_BREAKOUT, EventType.CONFIRMED_BREAKDOWN)) {
             add(EventType.RETURNED_INSIDE)
         }
         return events
