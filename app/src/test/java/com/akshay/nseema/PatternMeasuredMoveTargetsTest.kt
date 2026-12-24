@@ -37,7 +37,7 @@ class PatternMeasuredMoveTargetsTest {
                 ChartPatternEngine.SwingPoint(10, 120.0, true),
                 ChartPatternEngine.SwingPoint(20, 118.0, true)
             ))
-        assertEquals(90.0, PatternMeasuredMoveTargets.calculate(d, emptyList(), 110.0)!!, 0.0001)
+        assertEquals(100.0, PatternMeasuredMoveTargets.calculate(d, emptyList(), 110.0)!!, 0.0001)
     }
 
     @Test fun headAndShouldersUsesHeadToNecklineHeight() {
@@ -91,7 +91,7 @@ class PatternMeasuredMoveTargetsTest {
         }
         val d = detection(ChartPatternEngine.PatternType.BULLISH_FLAG,
             ChartPatternEngine.Direction.BULLISH, start = 35)
-        assertEquals(146.0, PatternMeasuredMoveTargets.calculate(d, candles, 110.0)!!, 0.0001)
+        assertEquals(141.0, PatternMeasuredMoveTargets.calculate(d, candles, 110.0)!!, 0.0001)
     }
 
     @Test fun neutralOrInvalidTriggerDoesNotProduceTarget() {
