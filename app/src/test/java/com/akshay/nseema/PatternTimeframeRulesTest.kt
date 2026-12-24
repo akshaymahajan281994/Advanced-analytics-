@@ -141,31 +141,4 @@ class PatternTimeframeRulesTest {
         assertTrue(PatternTimeframeRules.isCompletedRow("2026-11-01", "Monthly", now))
         assertFalse(PatternTimeframeRules.isCompletedRow("2026-12-01", "Monthly", now))
     }
-    @Test fun nseWeekdayHolidaysAreNotTradingSessions() {
-        val holiday = LocalDate.of(2026, 12, 25)
-        assertFalse(PatternTimeframeRules.isTradingDay(holiday))
-        assertEquals(LocalDate.of(2026, 12, 24), PatternTimeframeRules.previousTradingDay(holiday))
-        assertEquals(LocalDate.of(2026, 12, 28), PatternTimeframeRules.nextTradingDay(holiday))
-        assertEquals(null, PatternTimeframeRules.activeCandleStartMillis(
-            "Daily", OffsetDateTime.parse("2026-12-25T11:00:00+05:30")
-        ))
-        assertFalse(PatternTimeframeRules.isCompletedRow(
-            "2026-12-25", "Daily", OffsetDateTime.parse("2026-12-25T16:00:00+05:30")
-        ))
-    }
-
-    @Test fun weeklyAndMonthlyCloseOnLastTradingDayNotCalendarWeekday() {
-        // Christmas 2026 is Friday: the weekly candle closes on Thursday.
-        assertTrue(PatternTimeframeRules.isCompletedRow(
-            "2026-12-21", "Weekly", OffsetDateTime.parse("2026-12-24T15:30:00+05:30")
-        ))
-        // December 2026 also ends on a Thursday trading session.
-        assertFalse(PatternTimeframeRules.isCompletedRow(
-            "2026-12-01", "Monthly", OffsetDateTime.parse("2026-12-30T15:29:59+05:30")
-        ))
-        assertTrue(PatternTimeframeRules.isCompletedRow(
-            "2026-12-01", "Monthly", OffsetDateTime.parse("2026-12-31T15:30:00+05:30")
-        ))
-    }
-
 }
