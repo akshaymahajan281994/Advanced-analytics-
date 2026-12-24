@@ -2603,7 +2603,7 @@ private fun homeStockSearch(){
       ) else setup
      } else {
       val d=confirmed.detection
-      val status=when(d.status){ChartPatternEngine.Status.BREAKOUT->"Breakout";ChartPatternEngine.Status.BREAKDOWN->"Breakdown";ChartPatternEngine.Status.READY_TO_BREAK_OUT->"Ready to Break Out";ChartPatternEngine.Status.READY_TO_BREAK_DOWN->"Ready to Break Down";ChartPatternEngine.Status.FAILED_BREAKOUT->"Failed Breakout";ChartPatternEngine.Status.FAILED_BREAKDOWN->"Failed Breakdown"
+      val status=when(d.status){ChartPatternEngine.Status.BREAKOUT->"Breakout";ChartPatternEngine.Status.BREAKDOWN->"Breakdown";ChartPatternEngine.Status.READY_TO_BREAK_OUT->"Ready to Break Out";ChartPatternEngine.Status.READY_TO_BREAK_DOWN->"Ready to Break Down";ChartPatternEngine.Status.FAILED_BREAKOUT,ChartPatternEngine.Status.FAILED_BREAKDOWN->"Negated"
          ChartPatternEngine.Status.INVALIDATED->"Negated";else->"Detected"}
       val boundary=when(d.direction){ChartPatternEngine.Direction.BULLISH->d.upperBoundary;ChartPatternEngine.Direction.BEARISH->d.lowerBoundary;else->if(d.upperDistanceAtr<=d.lowerDistanceAtr)d.upperBoundary else d.lowerBoundary}
       val invalidation=when(d.direction){ChartPatternEngine.Direction.BULLISH->d.lowerBoundary;ChartPatternEngine.Direction.BEARISH->d.upperBoundary;else->0.0}
