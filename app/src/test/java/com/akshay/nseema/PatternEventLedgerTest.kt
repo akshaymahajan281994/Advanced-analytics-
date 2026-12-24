@@ -34,12 +34,14 @@ class PatternEventLedgerTest {
         )
         assertEquals(PatternEventLedger.EventType.EXPIRED_UNRESOLVED, expired.last().type)
     }
-    @Test fun aFormationCannotEmitTheSameBreakoutAgainAfterReturningInside() {
+    @Test fun laterBreakoutCyclesAreRecordedAfterACompletedReturnInside() {
         var events = PatternEventLedger.append(emptyList(), snapshot(1, 100.0))
         events = PatternEventLedger.append(events, snapshot(2, 106.0))
         events = PatternEventLedger.append(events, snapshot(3, 102.0))
         events = PatternEventLedger.append(events, snapshot(4, 106.0))
-        assertEquals(1, events.count { it.type == PatternEventLedger.EventType.CONFIRMED_BREAKOUT })
+        events = PatternEventLedger.append(events, snapshot(5, 107.0))
+        assertEquals(2, events.count { it.type == PatternEventLedger.EventType.CONFIRMED_BREAKOUT })
+        assertEquals(1, events.count { it.type == PatternEventLedger.EventType.RETURNED_INSIDE })
     }
 
     @Test fun repeatedIntrabarPollingDoesNotDuplicateWickEvents() {
