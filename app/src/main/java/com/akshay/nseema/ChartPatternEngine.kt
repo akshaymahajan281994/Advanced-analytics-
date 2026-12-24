@@ -387,11 +387,11 @@ internal object ChartPatternEngine {
         val lowerRising = lowerSlope > max(lowerMean * 0.00035, atr * 0.025)
         val lowerStepsUp = lows.zipWithNext().count { (a, b) ->
             b.price > a.price + lowerTolerance * 0.20
-        } >= 2
+        } >= (lows.size - 1).coerceAtMost(2)
         val upperFalling = upperSlope < -max(upperMean * 0.00035, atr * 0.025)
         val upperStepsDown = highs.zipWithNext().count { (a, b) ->
             b.price < a.price - upperTolerance * 0.20
-        } >= 2
+        } >= (highs.size - 1).coerceAtMost(2)
         val upperAtStart = upperFit.at(start)
         val lowerAtStart = lowerFit.at(start)
         val upperAtEnd = upperFit.at(end)
