@@ -2595,11 +2595,11 @@ private fun homeStockSearch(){
        else -> null
       }
       refreshed[key]=if(failedStatus!=null) setup.copy(
-       status=failedStatus,
+       status="Negated",
        candleConfirmedStatus=null,
        note=if(failedStatus=="Failed Breakout")
-        "FAILED BREAKOUT - a completed candle closed back below the original neckline."
-       else "FAILED BREAKDOWN - a completed candle closed back above the original neckline."
+        "PATTERN NEGATED - a completed candle closed back below the original neckline."
+       else "PATTERN NEGATED - a completed candle closed back above the original neckline."
       ) else setup
      } else {
       val d=confirmed.detection
@@ -2670,15 +2670,20 @@ private fun homeStockSearch(){
       val refreshKey=p.symbol.uppercase(Locale.US)+"|"+p.pattern.lowercase(Locale.US)+"|"+p.direction.lowercase(Locale.US)
       val refreshed=if(developingRefresh.containsKey(refreshKey))developingRefresh[refreshKey] else p
       if(refreshed==null)return@mapNotNull null
+      val targetAlreadyAchieved=refreshed.targetLifecycleStatus=="ACHIEVED"
+      val liveTargetAchieved=refreshed.tentativeTarget>0.0&&live!=null&&
+       if(refreshed.direction=="Bullish")live>=refreshed.tentativeTarget else if(refreshed.direction=="Bearish")live<=refreshed.tentativeTarget else false
+      val targetLifecycle=if(targetAlreadyAchieved||liveTargetAchieved)"ACHIEVED" else refreshed.targetLifecycleStatus
+      val targetUpdated=refreshed.copy(targetLifecycleStatus=targetLifecycle,ltp=live?:refreshed.ltp)
       if(p.status=="DEVELOPING · PROVISIONAL"){
-       return@mapNotNull refreshed.copy(entry=null,upsidePct=null,riskReward=null,ltp=live?:refreshed.ltp)
+       return@mapNotNull targetUpdated.copy(entry=null,upsidePct=null,riskReward=null)
       }
-      // A completed-candle lifecycle refresh takes precedence over LTP. A quote
-      // cannot negate a confirmed event; only a newly completed candle can.
-      if(refreshed.status=="Negated")return@mapNotNull refreshed.copy(ltp=live?:refreshed.ltp)
-      if(refreshed.status=="Breakout"||refreshed.status=="Breakdown")
-       return@mapNotNull refreshed.copy(ltp=live?:refreshed.ltp)
-      if(live==null)return@mapNotNull refreshed.copy(status=if(refreshed.status=="Ready to Break Out"||refreshed.status=="Ready to Break Down")"Detected" else refreshed.status,note=if(refreshed.status=="Negated")refreshed.note else if(refreshed.ltp!=null)"No fresh LTP returned. Unconfirmed readiness removed; historical confirmation is unchanged." else "Live quote unavailable. Unconfirmed setup remains Detected until a valid LTP confirms it.")
+      // Completed-candle lifecycle outranks live quotes. A live quote cannot
+      // undo a confirmed/negated event or change its completed-candle status.
+      if(targetUpdated.status=="Negated")return@mapNotNull targetUpdated
+      if(targetUpdated.status=="Breakout"||targetUpdated.status=="Breakdown")
+       return@mapNotNull targetUpdated
+      if(live==null)return@mapNotNull targetUpdated.copy(status=if(targetUpdated.status=="Ready to Break Out"||targetUpdated.status=="Ready to Break Down")"Detected" else targetUpdated.status,note=if(targetUpdated.ltp!=null)"No fresh LTP returned. Unconfirmed readiness removed; completed-candle lifecycle is unchanged." else "Live quote unavailable. Unconfirmed setup remains Detected until a valid LTP confirms it.")
       val gap=if(p.neckline>0.0&&p.neckline.isFinite()&&live>0.0&&live.isFinite())kotlin.math.abs(live-p.neckline)/p.neckline else Double.POSITIVE_INFINITY
       val gapPct=gap*100.0
       val gapAtr=if(p.atr>0.0&&p.atr.isFinite())kotlin.math.abs(live-p.neckline)/p.atr else Double.POSITIVE_INFINITY
