@@ -141,14 +141,14 @@ internal object ChartPatternEngine {
             // false freshness window.
             .filter { candidate ->
                 val confirmedAt = candidate.swings.maxOfOrNull { it.confirmedIndex } ?: candidate.end
-                candles.lastIndex - confirmedAt <= maxFormationAgeBars(timeframe)
+                includeAwayFromTrigger || candles.lastIndex - confirmedAt <= maxFormationAgeBars(timeframe)
             }
             .filter { candidate -> passesPatternGeometry(candles, candidate, timeframe) }
             // Structural invalidation (e.g. a double top broken by a later
             // higher high) remains a hard rejection. Neckline recrosses are
             // different: they are retained as lifecycle-negated records.
             .filterNot { candidate ->
-                isOppositeBoundaryInvalidated(candidate.direction, candles, candidate.end,
+                !includeAwayFromTrigger && isOppositeBoundaryInvalidated(candidate.direction, candles, candidate.end,
                     candidate.upper, candidate.lower, atr)
             }
             .mapNotNull { candidate -> toDetection(candles, candidate, atr, timeframe) }
