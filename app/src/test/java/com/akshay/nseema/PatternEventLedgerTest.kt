@@ -5,8 +5,9 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class PatternEventLedgerTest {
-    private fun snapshot(t: Long, close: Double, high: Double = close, low: Double = close, valid: Boolean = true) =
-        PatternEventLedger.Snapshot("PAT-1", 1, t, close, 105.0, 95.0, high, low, valid)
+    private fun snapshot(t: Long, close: Double, high: Double = close, low: Double = close,
+        valid: Boolean = true, target: Double? = null) =
+        PatternEventLedger.Snapshot("PAT-1", 1, t, close, 105.0, 95.0, high, low, valid, target)
 
     @Test fun distinguishesWickCrossFromCloseConfirmedBreakout() {
         var events = PatternEventLedger.append(emptyList(), snapshot(1, 100.0))
@@ -17,12 +18,30 @@ class PatternEventLedgerTest {
         assertTrue(events.any { it.type == PatternEventLedger.EventType.CONFIRMED_BREAKOUT })
     }
 
-    @Test fun preservesBreakoutWhenPriceLaterReturnsInside() {
+    @Test fun preservesBreakoutAndMarksFailedBreakoutOnReturnInside() {
         var events = PatternEventLedger.append(emptyList(), snapshot(1, 100.0))
         events = PatternEventLedger.append(events, snapshot(2, 106.0))
         events = PatternEventLedger.append(events, snapshot(3, 102.0))
         assertEquals(1, events.count { it.type == PatternEventLedger.EventType.CONFIRMED_BREAKOUT })
-        assertEquals(PatternEventLedger.EventType.RETURNED_INSIDE, events.last().type)
+        assertTrue(events.any { it.type == PatternEventLedger.EventType.RETURNED_INSIDE })
+        assertTrue(events.any { it.type == PatternEventLedger.EventType.FAILED_BREAKOUT })
+    }
+
+    @Test fun recordsTargetAchievementFromIntrabarRange() {
+        var events = PatternEventLedger.append(emptyList(), snapshot(1, 100.0))
+        events = PatternEventLedger.append(events, snapshot(2, 106.0))
+        events = PatternEventLedger.append(events, snapshot(3, 108.0, high = 111.0, target = 110.0))
+        assertEquals(1, events.count { it.type == PatternEventLedger.EventType.TARGET_ACHIEVED })
+        assertEquals(1, events.count { it.type == PatternEventLedger.EventType.CONFIRMED_BREAKOUT })
+    }
+
+    @Test fun laterBreakoutCyclesAreRecordedAfterFailedAttempt() {
+        var events = PatternEventLedger.append(emptyList(), snapshot(1, 100.0))
+        events = PatternEventLedger.append(events, snapshot(2, 106.0))
+        events = PatternEventLedger.append(events, snapshot(3, 102.0))
+        events = PatternEventLedger.append(events, snapshot(4, 106.0))
+        assertEquals(2, events.count { it.type == PatternEventLedger.EventType.CONFIRMED_BREAKOUT })
+        assertEquals(1, events.count { it.type == PatternEventLedger.EventType.FAILED_BREAKOUT })
     }
 
     @Test fun invalidationAndExpiryAreExplicit() {
@@ -34,15 +53,6 @@ class PatternEventLedgerTest {
         )
         assertEquals(PatternEventLedger.EventType.EXPIRED_UNRESOLVED, expired.last().type)
     }
-    @Test fun laterBreakoutCyclesAreRecordedAfterACompletedReturnInside() {
-        var events = PatternEventLedger.append(emptyList(), snapshot(1, 100.0))
-        events = PatternEventLedger.append(events, snapshot(2, 106.0))
-        events = PatternEventLedger.append(events, snapshot(3, 102.0))
-        events = PatternEventLedger.append(events, snapshot(4, 106.0))
-        events = PatternEventLedger.append(events, snapshot(5, 107.0))
-        assertEquals(2, events.count { it.type == PatternEventLedger.EventType.CONFIRMED_BREAKOUT })
-        assertEquals(1, events.count { it.type == PatternEventLedger.EventType.RETURNED_INSIDE })
-    }
 
     @Test fun repeatedIntrabarPollingDoesNotDuplicateWickEvents() {
         var events = PatternEventLedger.append(emptyList(), snapshot(1, 100.0))
@@ -50,5 +60,4 @@ class PatternEventLedgerTest {
         events = PatternEventLedger.append(events, snapshot(3, 103.5, high = 107.0))
         assertEquals(1, events.count { it.type == PatternEventLedger.EventType.INTRABAR_UPPER_CROSS })
     }
-
 }

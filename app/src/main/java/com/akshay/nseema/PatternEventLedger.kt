@@ -8,6 +8,7 @@ internal object PatternEventLedger {
     enum class EventType {
         DETECTED, APPROACHING, INTRABAR_UPPER_CROSS, INTRABAR_LOWER_CROSS,
         CONFIRMED_BREAKOUT, CONFIRMED_BREAKDOWN, RETURNED_INSIDE,
+        FAILED_BREAKOUT, FAILED_BREAKDOWN, TARGET_ACHIEVED,
         INVALIDATED, EXPIRED_UNRESOLVED
     }
 
@@ -20,7 +21,9 @@ internal object PatternEventLedger {
         val lowerBoundary: Double,
         val intrabarHigh: Double,
         val intrabarLow: Double,
-        val valid: Boolean = true
+        val valid: Boolean = true,
+        /** Optional measured-move target supplied by the pattern-family target model. */
+        val targetPrice: Double? = null
     )
 
     data class Event(
@@ -40,6 +43,7 @@ internal object PatternEventLedger {
         require(snapshot.upperBoundary.isFinite() && snapshot.lowerBoundary.isFinite())
         require(snapshot.upperBoundary > snapshot.lowerBoundary && snapshot.lowerBoundary > 0.0)
         require(snapshot.intrabarHigh >= snapshot.close && snapshot.intrabarLow <= snapshot.close)
+        require(snapshot.targetPrice == null || (snapshot.targetPrice.isFinite() && snapshot.targetPrice > 0.0))
         require(history.all { it.patternId == snapshot.patternId })
         if (history.lastOrNull()?.timestamp?.let { snapshot.timestamp <= it } == true) return history
 
@@ -54,32 +58,49 @@ internal object PatternEventLedger {
             return events
         }
         if (history.isEmpty()) add(EventType.DETECTED)
-        // Record the first intrabar wick event only; repeated polling of the
-        // same live candle must not grow the ledger with duplicate crossings.
+
+        // Record first wick crossings only; repeated polling cannot duplicate them.
         if (snapshot.intrabarHigh > snapshot.upperBoundary &&
             history.none { it.type == EventType.INTRABAR_UPPER_CROSS }) add(EventType.INTRABAR_UPPER_CROSS)
         if (snapshot.intrabarLow < snapshot.lowerBoundary &&
             history.none { it.type == EventType.INTRABAR_LOWER_CROSS }) add(EventType.INTRABAR_LOWER_CROSS)
 
-        // Each completed close outside the range starts a new lifecycle cycle
-        // only after a completed close has returned inside. This preserves the
-        // original event while allowing later, genuinely new attempts to be logged.
         val confirmed = when {
             snapshot.close > snapshot.upperBoundary -> EventType.CONFIRMED_BREAKOUT
             snapshot.close < snapshot.lowerBoundary -> EventType.CONFIRMED_BREAKDOWN
             else -> null
         }
         val lastCycleEvent = history.lastOrNull { event ->
-            event.type == EventType.CONFIRMED_BREAKOUT ||
-                event.type == EventType.CONFIRMED_BREAKDOWN ||
-                event.type == EventType.RETURNED_INSIDE
+            event.type in setOf(
+                EventType.CONFIRMED_BREAKOUT, EventType.CONFIRMED_BREAKDOWN,
+                EventType.RETURNED_INSIDE, EventType.FAILED_BREAKOUT,
+                EventType.FAILED_BREAKDOWN, EventType.TARGET_ACHIEVED
+            )
         }?.type
+
         if (confirmed != null &&
-            lastCycleEvent !in setOf(EventType.CONFIRMED_BREAKOUT, EventType.CONFIRMED_BREAKDOWN)) {
+            lastCycleEvent !in setOf(EventType.CONFIRMED_BREAKOUT, EventType.CONFIRMED_BREAKDOWN, EventType.TARGET_ACHIEVED)) {
             add(confirmed)
         } else if (confirmed == null &&
             lastCycleEvent in setOf(EventType.CONFIRMED_BREAKOUT, EventType.CONFIRMED_BREAKDOWN)) {
             add(EventType.RETURNED_INSIDE)
+            val targetAlreadyHit = history.any { it.type == EventType.TARGET_ACHIEVED }
+            if (!targetAlreadyHit) {
+                add(if (lastCycleEvent == EventType.CONFIRMED_BREAKOUT)
+                    EventType.FAILED_BREAKOUT else EventType.FAILED_BREAKDOWN)
+            }
+        }
+
+        // Target achievement is based on the candle's traded range, not its close.
+        val target = snapshot.targetPrice
+        if (target != null && history.none { it.type == EventType.TARGET_ACHIEVED }) {
+            val targetHit = when {
+                history.any { it.type == EventType.CONFIRMED_BREAKOUT } &&
+                    lastCycleEvent != EventType.CONFIRMED_BREAKDOWN -> snapshot.intrabarHigh >= target
+                history.any { it.type == EventType.CONFIRMED_BREAKDOWN } -> snapshot.intrabarLow <= target
+                else -> false
+            }
+            if (targetHit) add(EventType.TARGET_ACHIEVED)
         }
         return events
     }
@@ -87,7 +108,10 @@ internal object PatternEventLedger {
     fun expire(history: List<Event>, timestamp: Long, close: Double): List<Event> {
         if (history.isEmpty()) return history
         if (history.last().type in setOf(EventType.EXPIRED_UNRESOLVED, EventType.INVALIDATED) ||
-            history.any { it.type == EventType.CONFIRMED_BREAKOUT || it.type == EventType.CONFIRMED_BREAKDOWN }) return history
+            history.any { it.type in setOf(
+                EventType.CONFIRMED_BREAKOUT, EventType.CONFIRMED_BREAKDOWN,
+                EventType.FAILED_BREAKOUT, EventType.FAILED_BREAKDOWN, EventType.TARGET_ACHIEVED
+            ) }) return history
         return history + history.last().copy(type = EventType.EXPIRED_UNRESOLVED, timestamp = timestamp, close = close)
     }
 }
