@@ -2620,7 +2620,7 @@ private fun homeStockSearch(){
   }
   return refreshed
  }
- private fun refreshPatternLiveQuotes(){
+ private fun refreshPatternLiveQuotes(manual:Boolean=false){
   if(patternQuoteRefreshRunning||patternLoading||patternSetups.isEmpty())return
   val token=TokenVault.read(this)?:return
   val raw=prefs.getString("universe_instruments_"+patternUniverse,"[]")?:"[]"
@@ -3640,7 +3640,20 @@ private fun homeStockSearch(){
    gravity=Gravity.CENTER;background=GradientDrawable().apply{setColor(blend(panel(),accent,if(dark)0.08f else 0.025f));cornerRadius=dp(22).toFloat();setStroke(dp(1),paletteColors().divider)}
    contentDescription="Scan or resume chart-pattern scan";setOnClickListener{patternScanButton?.performClick()}
   }
-  addTool(scanAction,0.62f,0)
+  addTool(scanAction,0.62f,dp(4))
+  val refreshSignalsAction=txt("⟳",21f,accent,true).apply{
+   gravity=Gravity.CENTER;background=GradientDrawable().apply{setColor(blend(panel(),accent,if(dark)0.08f else 0.025f));cornerRadius=dp(22).toFloat();setStroke(dp(1),paletteColors().divider)}
+   contentDescription="Refresh identified patterns using latest candles and live prices"
+   setOnClickListener{
+    if(patternLoading){toast("Full scan is running. Refresh identified signals after it completes.");return@setOnClickListener}
+    if(patternSetups.isEmpty()){toast("No identified patterns to refresh. Run Full Scan first.");return@setOnClickListener}
+    if(TokenVault.read(this@MainActivity).isNullOrBlank()){toast("Connect Upstox first.");return@setOnClickListener}
+    if(patternQuoteRefreshRunning){toast("Signal refresh is already running.");return@setOnClickListener}
+    toast("Refreshing identified patterns · latest candles and live prices…")
+    refreshPatternLiveQuotes(manual=true)
+   }
+  }
+  addTool(refreshSignalsAction,0.62f,0)
   content.addView(toolbar)
   val universeRaw=prefs.getString("universe_instruments_"+patternUniverse,null)
   val constituents=runCatching{
