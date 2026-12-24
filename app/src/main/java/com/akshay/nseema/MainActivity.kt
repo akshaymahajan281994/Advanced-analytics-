@@ -2354,18 +2354,24 @@ private fun homeStockSearch(){
   val upside=validEntry?.let{if(bullish)(target-it)/it*100 else (it-target)/it*100}
   val risk=validEntry?.let{if(bullish)(it-stop)/it*100 else (stop-it)/it*100}
   val rr=validEntry?.let{patternNetRiskReward(it,stop,target,bullish)}
+  val targetHit=PatternTargetLifecycle.firstHit(
+   bars.mapIndexed{index,bar->PatternTargetLifecycle.Bar(index.toLong()+1L,bar[1],bar[2])},
+   target,bullish,confirm
+  )
   val status=when{
-    gapRejected->"CONFIRMED · EXTENDED"
-    rawEntry==null->"CONFIRMED · LIVE QUOTE UNAVAILABLE"
-    validEntry==null->"CONFIRMED · ENTRY INVALID"
-    rr==null->"CONFIRMED · LEVELS NOT VALID"
-    rr>=MIN_PATTERN_RR->"CONFIRMED · FRESH ENTRY"
-    else->"CONFIRMED · LOW REWARD"
+   targetHit!=null->"TARGET ACHIEVED"
+   gapRejected->"CONFIRMED · EXTENDED"
+   rawEntry==null->"CONFIRMED · LIVE QUOTE UNAVAILABLE"
+   validEntry==null->"CONFIRMED · ENTRY INVALID"
+   rr==null->"CONFIRMED · LEVELS NOT VALID"
+   rr>=MIN_PATTERN_RR->"CONFIRMED · FRESH ENTRY"
+   else->"CONFIRMED · LOW REWARD"
   }
   val confirmationLabel=if(bullish)"upside breakout" else "downside breakdown"
   val targetFormula=if(bullish)"neckline + pattern height" else "neckline - pattern height"
   val stopFormula="invalidation ± max(0.30% of invalidation, 0.25 × ATR(14))"
   val note=when{
+   targetHit!=null->"Measured-move target was already traded through after confirmation. First target-hit candle index: "+targetHit.index+". Do not treat this historical setup as a fresh entry."
    gapRejected->"Historical breakout confirmed. Current price is extended from the neckline; wait for a pullback."
    rawEntry==null->"Historical breakout confirmed. Live quote unavailable; entry eligibility will be checked when a quote arrives."
    validEntry==null->"Historical breakout confirmed, but current price does not satisfy fresh-entry levels."
