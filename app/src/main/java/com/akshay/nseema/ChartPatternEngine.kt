@@ -105,7 +105,7 @@ internal object ChartPatternEngine {
         val swings: List<SwingPoint>
     )
 
-    fun detect(candles: List<Candle>, pivotSideBars: Int = 3, timeframe: String = "Daily"): List<Detection> {
+    fun detect(candles: List<Candle>, pivotSideBars: Int = 3, timeframe: String = "Daily", includeAwayFromTrigger: Boolean = false): List<Detection> {
         // Balanced mode combines sensitive, standard and structural pivots.
         // Each pivot is confirmed independently; merging by candle index keeps
         // alternate views of the same swing from manufacturing duplicate points.
@@ -162,7 +162,7 @@ internal object ChartPatternEngine {
                         Direction.NEUTRAL -> if (abs(detection.upperBoundary - detection.latestClose) <=
                             abs(detection.latestClose - detection.lowerBoundary)) detection.upperBoundary else detection.lowerBoundary
                     }
-                isDisplayEligible(detection.status, detection.direction, detection.latestClose, trigger, detection.pattern)
+                includeAwayFromTrigger || isDisplayEligible(detection.status, detection.direction, detection.latestClose, trigger, detection.pattern)
             }
         // Do not suppress overlapping but distinct formations. Two patterns
         // can share pivots and still be independently valid (e.g. a triangle
@@ -449,9 +449,13 @@ internal object ChartPatternEngine {
                 val handleBars = bars.drop(handleStart + 1)
                 if (handleBars.size !in 3..15) continue
                 val handleLow = handleBars.minOf { it.low }
-                if (handleLow < rim - depth * 0.55 || handleLow > rim + atr * 0.35) continue
                 val handleHigh = handleBars.maxOf { it.high }
-                if (handleHigh > rim + atr * 0.65) continue
+                val handleDepth = rim - handleLow
+                val handleRange = handleHigh - handleLow
+                val handleDrift = (handleBars.last().close - handleBars.first().close) / rim
+                if (handleDepth < atr * 0.25 || handleDepth > depth * 0.35 ||
+                    handleLow < rim - depth * 0.35 || handleHigh > rim + atr * 0.35 ||
+                    handleRange > max(depth * 0.45, atr * 1.8) || handleDrift > 0.015) continue
                 out += Candidate(PatternType.CUP_AND_HANDLE, Direction.BULLISH,
                     left.index, end, max(rim, handleHigh), min(trough.price, handleLow),
                     rim, listOf(left, trough, right))
@@ -472,9 +476,13 @@ internal object ChartPatternEngine {
                 val handleBars = bars.drop(right.index + 1)
                 if (handleBars.size !in 3..15) continue
                 val handleHigh = handleBars.maxOf { it.high }
-                if (handleHigh > rim + depth * 0.55 || handleHigh < rim - atr * 0.35) continue
                 val handleLow = handleBars.minOf { it.low }
-                if (handleLow < rim - atr * 0.65) continue
+                val handleDepth = handleHigh - rim
+                val handleRange = handleHigh - handleLow
+                val handleDrift = (handleBars.last().close - handleBars.first().close) / rim
+                if (handleDepth < atr * 0.25 || handleDepth > depth * 0.35 ||
+                    handleHigh > rim + depth * 0.35 || handleLow < rim - atr * 0.35 ||
+                    handleRange > max(depth * 0.45, atr * 1.8) || handleDrift < -0.015) continue
                 out += Candidate(PatternType.INVERSE_CUP_AND_HANDLE, Direction.BEARISH,
                     left.index, end, max(peak.price, handleHigh), min(rim, handleLow),
                     rim, listOf(left, peak, right))
