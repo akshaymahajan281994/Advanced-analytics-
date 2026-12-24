@@ -3571,23 +3571,36 @@ private fun homeStockSearch(){
       candidate.name.replace('_',' ').equals(pattern.removePrefix("Possible ").trim(),true)
      }?:throw IllegalStateException("Saved setup has no supported chart pattern type: "+pattern)
      val bullish=setup.direction.equals("Bullish",true)
-     val upper=maxOf(setup.neckline,setup.target,setup.invalidationLevel).takeIf{it.isFinite()&&it>0.0}
-      ?:throw IllegalStateException("Saved setup has invalid price boundaries.")
-     val lower=minOf(setup.neckline,setup.target,setup.invalidationLevel).takeIf{it.isFinite()&&it>0.0}
-      ?:throw IllegalStateException("Saved setup has invalid price boundaries.")
+     val candleHigh=displayBatch.candles.maxOfOrNull{it.high}?:0.0
+     val candleLow=displayBatch.candles.minOfOrNull{it.low}?:0.0
+     val validLevels=listOf(setup.neckline,setup.target,setup.invalidationLevel).filter{it.isFinite()&&it>0.0}
+     val upperCandidate=if(bullish) maxOf(setup.neckline,setup.target.takeIf{it>0.0}?:setup.neckline)
+       else maxOf(setup.neckline,setup.invalidationLevel.takeIf{it>0.0}?:candleHigh)
+     val lowerCandidate=if(bullish) minOf(setup.neckline,setup.invalidationLevel.takeIf{it>0.0}?:candleLow)
+       else minOf(setup.neckline,setup.target.takeIf{it>0.0}?:setup.neckline)
+     val upper=maxOf(upperCandidate,candleHigh.takeIf{it>0.0}?:upperCandidate)
+     val lower=minOf(lowerCandidate,candleLow.takeIf{it>0.0}?:lowerCandidate)
+     val neckline=setup.neckline.takeIf{it.isFinite()&&it>0.0}
+      ?:throw IllegalStateException("Saved setup has no valid neckline.")
+     if(!upper.isFinite()||!lower.isFinite()||lower<=0.0||upper<=lower)
+      throw IllegalStateException("Insufficient valid candle range to render saved pattern.")
      val first=displayBatch.candles.first()
      val last=displayBatch.candles.last()
+     val atr=setup.atr.takeIf{it.isFinite()&&it>0.0}?:((upper-lower)/14.0).coerceAtLeast(last.close*0.001)
      ChartPatternEngine.Detection(
       pattern=type,direction=if(bullish)ChartPatternEngine.Direction.BULLISH else ChartPatternEngine.Direction.BEARISH,
-      status=if(bullish)ChartPatternEngine.Status.READY_TO_BREAK_OUT else ChartPatternEngine.Status.READY_TO_BREAK_DOWN,
+      status=when(setup.status){
+       "Breakout"->ChartPatternEngine.Status.BREAKOUT
+       "Breakdown"->ChartPatternEngine.Status.BREAKDOWN
+       else->if(bullish)ChartPatternEngine.Status.READY_TO_BREAK_OUT else ChartPatternEngine.Status.READY_TO_BREAK_DOWN
+      },
       startIndex=0,endIndex=displayBatch.candles.lastIndex,startTimestamp=first.timestamp,detectedTimestamp=last.timestamp,
-      upperBoundary=upper,lowerBoundary=lower,neckline=setup.neckline,latestClose=last.close,
-      atr=setup.atr.takeIf{it.isFinite()&&it>0.0}?:last.high-last.low,
+      upperBoundary=upper,lowerBoundary=lower,neckline=neckline,latestClose=last.close,atr=atr,
       upperDistancePct=kotlin.math.abs(upper-last.close)/last.close*100.0,
       lowerDistancePct=kotlin.math.abs(last.close-lower)/last.close*100.0,
-      upperDistanceAtr=kotlin.math.abs(upper-last.close)/(setup.atr.takeIf{it>0.0}?:1.0),
-      lowerDistanceAtr=kotlin.math.abs(last.close-lower)/(setup.atr.takeIf{it>0.0}?:1.0),
-      proximityLabel="Saved scanner structure",volumeRatio=null,swingPoints=emptyList(),
+      upperDistanceAtr=kotlin.math.abs(upper-last.close)/atr,
+      lowerDistanceAtr=kotlin.math.abs(last.close-lower)/atr,
+      proximityLabel="Saved scanner structure · candle-range fallback",volumeRatio=null,swingPoints=emptyList(),
       qualityScore=setup.qualityScore,timeframe=tf
      )
     }?:throw IllegalStateException("No matching confirmed or developing formation in the latest Upstox candles.")
