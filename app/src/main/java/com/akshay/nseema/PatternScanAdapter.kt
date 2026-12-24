@@ -109,7 +109,7 @@ internal object PatternScanAdapter {
                 ChartPatternEngine.Direction.NEUTRAL -> if (kotlin.math.abs(d.upperBoundary-d.latestClose) <=
                     kotlin.math.abs(d.latestClose-d.lowerBoundary)) d.upperBoundary else d.lowerBoundary
             }
-            if (!ChartPatternEngine.isDisplayEligible(d.status, d.direction, d.latestClose, trigger)) null
+            if (!ChartPatternEngine.isDisplayEligible(d.status, d.direction, d.latestClose, trigger, d.pattern)) null
             else StockDetection(symbol, timeframe, d, livePrice, latestCandlePatterns)
         }
             .groupBy { listOf(it.symbol, it.timeframe, it.detection.pattern.name, it.detection.direction.name, it.detection.status.name).joinToString("|") }
@@ -127,35 +127,13 @@ internal object PatternScanAdapter {
     /** Independent latest-bar candlestick opportunities, even when no chart
      * formation exists. Kept separate so they cannot masquerade as chart setups. */
     internal fun applyLiveLifecycle(detection: ChartPatternEngine.Detection, livePrice: Double): ChartPatternEngine.Detection {
-        if (!livePrice.isFinite() || livePrice <= 0.0 || detection.status in setOf(ChartPatternEngine.Status.INVALIDATED, ChartPatternEngine.Status.FAILED_BREAKOUT, ChartPatternEngine.Status.FAILED_BREAKDOWN)) return detection
-        if (ChartPatternEngine.isRetestPattern(detection.pattern)) return detection.copy(
-            status = ChartPatternEngine.Status.DETECTED,
-            latestClose = livePrice,
-            upperDistancePct = (detection.upperBoundary - livePrice) / livePrice * 100.0,
-            lowerDistancePct = (livePrice - detection.lowerBoundary) / livePrice * 100.0,
-            upperDistanceAtr = (detection.upperBoundary - livePrice) / detection.atr,
-            lowerDistanceAtr = (livePrice - detection.lowerBoundary) / detection.atr
-        )
-        val trigger = detection.neckline?.takeIf { it.isFinite() && it > 0.0 } ?: when (detection.direction) {
-            ChartPatternEngine.Direction.BULLISH -> detection.upperBoundary
-            ChartPatternEngine.Direction.BEARISH -> detection.lowerBoundary
-            ChartPatternEngine.Direction.NEUTRAL -> return detection
-        }
-        if (trigger <= 0.0) return detection
-        val distancePct = (livePrice - trigger) / trigger * 100.0
-        val status = when (detection.direction) {
-            ChartPatternEngine.Direction.BULLISH -> when {
-                distancePct >= 0.0 && distancePct <= ChartPatternEngine.MAX_READY_DISTANCE_PCT -> ChartPatternEngine.Status.BREAKOUT
-                distancePct < 0.0 && distancePct >= -ChartPatternEngine.MAX_READY_DISTANCE_PCT -> ChartPatternEngine.Status.READY_TO_BREAK_OUT
-                else -> ChartPatternEngine.Status.DETECTED
-            }
-            ChartPatternEngine.Direction.BEARISH -> when {
-                distancePct <= 0.0 && distancePct >= -ChartPatternEngine.MAX_READY_DISTANCE_PCT -> ChartPatternEngine.Status.BREAKDOWN
-                distancePct > 0.0 && distancePct <= ChartPatternEngine.MAX_READY_DISTANCE_PCT -> ChartPatternEngine.Status.READY_TO_BREAK_DOWN
-                else -> ChartPatternEngine.Status.DETECTED
-            }
-            ChartPatternEngine.Direction.NEUTRAL -> detection.status
-        }
+        if (!livePrice.isFinite() || livePrice <= 0.0 ||
+            detection.status in setOf(
+                ChartPatternEngine.Status.INVALIDATED,
+                ChartPatternEngine.Status.FAILED_BREAKOUT,
+                ChartPatternEngine.Status.FAILED_BREAKDOWN
+            )) return detection
+        val status = ChartPatternEngine.liveStatus(detection, livePrice)
         return detection.copy(
             status = status,
             latestClose = livePrice,
@@ -164,10 +142,8 @@ internal object PatternScanAdapter {
             upperDistanceAtr = (detection.upperBoundary - livePrice) / detection.atr,
             lowerDistanceAtr = (livePrice - detection.lowerBoundary) / detection.atr,
             proximityLabel = when (status) {
-                ChartPatternEngine.Status.BREAKOUT -> "Live breakout"
-                ChartPatternEngine.Status.BREAKDOWN -> "Live breakdown"
-                ChartPatternEngine.Status.READY_TO_BREAK_OUT -> "Within 1% of breakout"
-                ChartPatternEngine.Status.READY_TO_BREAK_DOWN -> "Within 1% of breakdown"
+                ChartPatternEngine.Status.READY_TO_BREAK_OUT -> "Intrabar test of breakout level"
+                ChartPatternEngine.Status.READY_TO_BREAK_DOWN -> "Intrabar test of breakdown level"
                 else -> detection.proximityLabel
             }
         )
