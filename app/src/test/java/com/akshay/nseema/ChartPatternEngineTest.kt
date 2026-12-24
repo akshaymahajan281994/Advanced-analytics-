@@ -293,7 +293,7 @@ class ChartPatternEngineTest {
             ChartPatternEngine.liveStatus(daily, 100.8))
         assertEquals(ChartPatternEngine.Status.DETECTED,
             ChartPatternEngine.liveStatus(daily, 101.01))
-        assertEquals(ChartPatternEngine.Status.DETECTED,
+        assertEquals(ChartPatternEngine.Status.READY_TO_BREAK_DOWN,
             ChartPatternEngine.liveStatus(daily, 99.9))
         val weekly = daily.copy(timeframe = "Weekly")
         assertEquals(ChartPatternEngine.Status.READY_TO_BREAK_DOWN,
@@ -301,13 +301,13 @@ class ChartPatternEngineTest {
         val confirmed = daily.copy(status = ChartPatternEngine.Status.BREAKDOWN)
         // A live quote beyond the neckline must not preserve a previous
         // completed-candle breakdown event in the current status.
-        assertEquals(ChartPatternEngine.Status.DETECTED,
+        assertEquals(ChartPatternEngine.Status.READY_TO_BREAK_DOWN,
             ChartPatternEngine.liveStatus(confirmed, 99.5))
-        assertEquals(ChartPatternEngine.Status.DETECTED,
+        assertEquals(ChartPatternEngine.Status.READY_TO_BREAK_DOWN,
             ChartPatternEngine.liveStatus(confirmed, 98.9))
         val confirmedBullish = daily.copy(direction = ChartPatternEngine.Direction.BULLISH,
             status = ChartPatternEngine.Status.BREAKOUT)
-        assertEquals(ChartPatternEngine.Status.DETECTED,
+        assertEquals(ChartPatternEngine.Status.READY_TO_BREAK_OUT,
             ChartPatternEngine.liveStatus(confirmedBullish, 101.0))
     }
 
