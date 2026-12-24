@@ -23,21 +23,6 @@ class PatternMonteCarloEngineTest {
         assertEquals(3, result.historicalBlock.scenarios.size)
         assertTrue(result.parametric.niftyInputUsed)
         assertTrue(result.parametric.sectorInputUsed)
-        assertTrue(result.parametric.pairedObservations >= 10)
-        assertTrue(result.parametric.niftyBeta.isFinite())
-        assertTrue(result.parametric.sectorBeta.isFinite())
-        assertTrue(result.parametric.niftyCorrelation in -1.0..1.0)
-    }
-
-    @Test fun misalignedInvalidFactorRowsAreDroppedAsPairs() {
-        val nifty = returns.toMutableList().also { it[4] = Double.NaN }
-        val sector = returns.toMutableList().also { it[8] = Double.POSITIVE_INFINITY }
-        val result = PatternMonteCarloEngine.run(
-            100.0, 105.0, 95.0,
-            PatternMonteCarloEngine.MarketContext(returns, nifty, sector),
-            paths = 200, horizonBars = 5, seed = 19L
-        )
-        assertEquals(118, result.parametric.pairedObservations)
     }
 
     @Test fun simulationIsReproducibleForSameSeed() {

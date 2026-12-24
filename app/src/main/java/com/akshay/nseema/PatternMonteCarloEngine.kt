@@ -176,6 +176,15 @@ internal object PatternMonteCarloEngine {
                 (sec != null && (!sec.isFinite() || sec <= -1.0))) null
             else FactorObservation(s, n, sec)
         }
+        if (rows.size < 10) {
+            return FactorModel(
+                observations = 0, niftyUsed = false, sectorUsed = false,
+                niftyBeta = 0.0, sectorBeta = 0.0, niftyMean = 0.0, sectorMean = 0.0,
+                residualVolatility = sampleStd(stock),
+                niftyCorrelation = 0.0, sectorCorrelation = 0.0,
+                factorObservations = List(stock.size) { null to null }
+            )
+        }
         val nValues = rows.mapNotNull { it.nifty }
         val sValues = rows.mapNotNull { it.sector }
         val nMean = nValues.averageOrZero()
