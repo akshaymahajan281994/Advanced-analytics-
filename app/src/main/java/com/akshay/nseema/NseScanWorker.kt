@@ -450,7 +450,7 @@ class NseScanWorker(context: Context, params: WorkerParameters) : Worker(context
  "THEME_MNC" -> "Nifty MNC"; "THEME_ALPHALOWVOL" -> "Nifty Alpha Low Volatility 30"
  "THEME_MOMENTUM" -> "Nifty 200 Momentum 30"; "THEME_MULTICAP" -> "Nifty 500 Multicap 50:25:25"
  "THEME_M150QUALITY" -> "Nifty M150 Quality 50"; "THEME_CPSE" -> "Nifty CPSE"; "THEME_DIGITAL" -> "Nifty India Digital"
- "ALL" -> "All NSE equities"
+ "ALL" -> "All NSE equities"; "FNO_STOCKS" -> "F&O Stocks"
  else -> "Nifty 50"
 }
 private fun cachedText(fileName: String, url: String, maxAgeMs: Long): String {
@@ -473,7 +473,16 @@ private fun cachedText(fileName: String, url: String, maxAgeMs: Long): String {
         val raw = cachedText("nse_instruments.json.gz", "https://assets.upstox.com/market-quote/instruments/exchange/NSE.json.gz", 24L * 60L * 60L * 1000L)
         val all = JSONArray(raw)
         val eq = JSONArray()
-        val wanted: Set<String>? = if (universe == "ALL") null else {
+        val wanted: Set<String>? = if (universe == "ALL") null else if (universe == "FNO_STOCKS") {
+            val fnoUnderlyings = (0 until all.length()).mapNotNull { i ->
+                val item = all.optJSONObject(i) ?: return@mapNotNull null
+                if (item.optString("segment") != "NSE_FO") return@mapNotNull null
+                val underlying = item.optString("underlying_symbol").trim().uppercase()
+                underlying.takeIf { it.isNotBlank() }
+            }.toSet()
+            if (fnoUnderlyings.isEmpty()) throw IllegalStateException("No F&O stock underlyings found in the NSE instrument master")
+            fnoUnderlyings
+        } else {
  val file = when (universe) {
   "NIFTY_NEXT50" -> "ind_niftynext50list.csv"
   "NIFTY100" -> "ind_nifty100list.csv"; "NIFTY200" -> "ind_nifty200list.csv"; "NIFTY500" -> "ind_nifty500list.csv"

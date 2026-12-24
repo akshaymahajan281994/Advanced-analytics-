@@ -649,7 +649,8 @@ private fun startFullMarketScan(){
   toast("Automatic NSE scan started · "+sequence.size+" indices will run one by one.")
   // Full-market scanning runs in the background; keep the user on the current screen.
 }
-private fun universeLabelFor(value:String):String=scanUniverses.firstOrNull{it.second==value}?.first?:value
+private val patternUniverses=listOf("F&O Stocks" to "FNO_STOCKS")+scanUniverses
+ private fun universeLabelFor(value:String):String=patternUniverses.firstOrNull{it.second==value}?.first?:value
 private fun startFullScan(token:String?=null){
   val value=token?.trim().orEmpty().ifBlank{TokenVault.read(this).orEmpty()}
   if(value.isBlank()){toast("Add your Upstox access token in Settings first.");render("Settings");return}
@@ -3635,8 +3636,8 @@ private fun homeStockSearch(){
   val toolbar=LinearLayout(this).apply{orientation=0;gravity=Gravity.CENTER_VERTICAL;setPadding(0,dp(8),0,dp(8))}
   fun addTool(view:View,weight:Float,margin:Int=dp(4)){toolbar.addView(view,LinearLayout.LayoutParams(0,dp(38),weight).apply{marginEnd=margin})}
   addTool(patternFilterChip(universeLabelFor(patternUniverse).replace("Nifty ","").take(8),universeLabelFor(patternUniverse).replace("Nifty ","").take(8)){
-   val labels=scanUniverses.map{it.first}.toTypedArray()
-   themedDialog().setTitle("Choose NSE index").setItems(labels){_,which->patternUniverse=scanUniverses[which].second;prefs.edit().putString("pattern_universe",patternUniverse).apply();patternStatus="Selected "+scanUniverses[which].first+" · "+patternTimeframe;loadPatternResults();render("Patterns")}.show()
+   val labels=patternUniverses.map{it.first}.toTypedArray()
+   themedDialog().setTitle("Choose NSE index or F&O stocks").setItems(labels){_,which->patternUniverse=patternUniverses[which].second;prefs.edit().putString("pattern_universe",patternUniverse).apply();patternStatus="Selected "+patternUniverses[which].first+" · "+patternTimeframe;loadPatternResults();render("Patterns")}.show()
   },1.15f)
   addTool(patternFilterChip(patternTimeframe,patternTimeframe){
    themedDialog().setTitle("Timeframe").setSingleChoiceItems(timeframeOptions.toTypedArray(),timeframeOptions.indexOf(patternTimeframe).coerceAtLeast(0)){d,w->patternTimeframe=timeframeOptions[w];prefs.edit().putString("pattern_timeframe",patternTimeframe).apply();patternStatus="Ready to scan "+universeLabelFor(patternUniverse)+" · "+patternTimeframe;loadPatternResults();d.dismiss();render("Patterns")}.setNegativeButton("Cancel",null).show()

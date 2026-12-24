@@ -1158,8 +1158,14 @@ internal object ChartPatternEngine {
         val isRetest = isRetestPattern(c.type)
         val rawStatus = if (isRetest) Status.DETECTED else
             lifecycleStatus(direction, bars, c.end, last.close, c.upper, c.lower, atr, trigger, previousClose)
+        // Expire only untriggered READY setups. Confirmed breakouts/breakdowns
+        // retain their existing lifecycle until negated or target-achieved.
+        val finalSwingConfirmedAt = c.swings.maxOfOrNull { it.confirmedIndex } ?: c.end
+        val readyExpired = bars.lastIndex - finalSwingConfirmedAt > maxActiveSetupAgeBars(timeframe) &&
+            rawStatus in setOf(Status.READY_TO_BREAK_OUT, Status.READY_TO_BREAK_DOWN)
         val status = when {
             structurallyInvalidated || rawStatus == Status.INVALIDATED -> Status.INVALIDATED
+            readyExpired -> Status.DETECTED
             else -> rawStatus
         }
         val nearestAtr = min(upperAtr, lowerAtr)
@@ -1395,6 +1401,17 @@ internal object ChartPatternEngine {
         var value = trueRanges.take(period).average()
         for (i in period until trueRanges.size) value = (value * (period - 1) + trueRanges[i]) / period
         return value
+    }
+
+    /** Maximum completed bars an untriggered setup remains actionable. */
+    internal fun maxActiveSetupAgeBars(timeframe: String): Int = when {
+        timeframe.contains("month", ignoreCase = true) -> 4
+        timeframe.contains("week", ignoreCase = true) -> 8
+        timeframe.contains("30", ignoreCase = true) -> 24
+        timeframe.contains("4", ignoreCase = true) -> 12
+        timeframe.contains("2", ignoreCase = true) -> 18
+        timeframe.contains("hour", ignoreCase = true) || timeframe.trim().lowercase(Locale.US) == "1h" -> 24
+        else -> 15
     }
 
     private fun maxFormationAgeBars(timeframe: String): Int = when {
