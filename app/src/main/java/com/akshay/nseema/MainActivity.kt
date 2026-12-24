@@ -3565,7 +3565,7 @@ private fun homeStockSearch(){
      // PatternScanAdapter.detect() applies the scanner's proximity/display gate;
      // a card that was valid at scan time must still open its chart after price
      // moves farther away from the trigger before the user taps Chart.
-     val matches=ChartPatternEngine.detect(source.candles,timeframe=tf).filter{d->
+     val matches=ChartPatternEngine.detect(source.candles,timeframe=tf,includeAwayFromTrigger=true).filter{d->
       val detectedDirection=when(d.direction){ChartPatternEngine.Direction.BULLISH->"Bullish";ChartPatternEngine.Direction.BEARISH->"Bearish";ChartPatternEngine.Direction.NEUTRAL->if(d.upperDistanceAtr<=d.lowerDistanceAtr)"Bullish" else "Bearish"}
       d.pattern.name.replace('_',' ').equals(pattern,true)&&
        (selectedSetup==null||detectedDirection.equals(selectedSetup.direction,true))
@@ -3792,8 +3792,11 @@ private fun homeStockSearch(){
          candleBatch.candles.map{bar->PatternTargetLifecycle.Bar(bar.timestamp,bar.high,bar.low)},
          measuredMoveTarget,d.direction==ChartPatternEngine.Direction.BULLISH,confirmationIndex
         ) else null
+        val liveTargetHit=measuredMoveTarget>0.0&&result.ltp?.let{price->
+         if(d.direction==ChartPatternEngine.Direction.BULLISH)price>=measuredMoveTarget else price<=measuredMoveTarget
+        }==true
         val targetLifecycleStatus=when{
-         targetHit!=null->"ACHIEVED"
+         targetHit!=null||liveTargetHit->"ACHIEVED"
          confirmedBreak->"ACTIVE"
          else->"TENTATIVE"
         }
