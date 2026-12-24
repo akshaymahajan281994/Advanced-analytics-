@@ -315,34 +315,26 @@ class PatternScanAdapterTest {
         ChartPatternEngine.detect(candles, timeframe = "30 Min")
     }
 
-    @Test fun livePriceClassifiesAllFourStatesUsingOnePercentTriggerBand() {
-        fun sample(direction: ChartPatternEngine.Direction) = ChartPatternEngine.Detection(
-            pattern = ChartPatternEngine.PatternType.ASCENDING_TRIANGLE,
-            direction = direction,
-            status = ChartPatternEngine.Status.DETECTED,
-            startIndex = 1, endIndex = 20,
-            startTimestamp = 1L, detectedTimestamp = 20L,
-            upperBoundary = 100.0, lowerBoundary = 90.0, neckline = 100.0,
-            latestClose = 99.0, atr = 2.0,
-            upperDistancePct = 1.0, lowerDistancePct = 9.0,
-            upperDistanceAtr = 0.5, lowerDistanceAtr = 4.5,
-            proximityLabel = "Near", volumeRatio = null, swingPoints = emptyList()
-        )
-        val bullish = sample(ChartPatternEngine.Direction.BULLISH)
+    @Test fun livePriceNeverPromotesIntrabarCrossingToConfirmedBreakoutOrBreakdown() {
+        fun sample(direction: ChartPatternEngine.Direction, trigger: Double) =
+            ChartPatternEngine.Detection(
+                pattern = ChartPatternEngine.PatternType.ASCENDING_TRIANGLE,
+                direction = direction,
+                status = ChartPatternEngine.Status.DETECTED,
+                startIndex = 1, endIndex = 20,
+                startTimestamp = 1L, detectedTimestamp = 20L,
+                upperBoundary = 100.0, lowerBoundary = 90.0, neckline = trigger,
+                latestClose = 99.0, atr = 2.0,
+                upperDistancePct = 1.0, lowerDistancePct = 9.0,
+                upperDistanceAtr = 0.5, lowerDistanceAtr = 4.5,
+                proximityLabel = "Near", volumeRatio = null, swingPoints = emptyList()
+            )
+        val bull = sample(ChartPatternEngine.Direction.BULLISH, 100.0)
+        val bear = sample(ChartPatternEngine.Direction.BEARISH, 90.0)
         assertEquals(ChartPatternEngine.Status.READY_TO_BREAK_OUT,
-            PatternScanAdapter.applyLiveLifecycle(bullish, 99.5).status)
-        assertEquals(ChartPatternEngine.Status.BREAKOUT,
-            PatternScanAdapter.applyLiveLifecycle(bullish, 100.5).status)
-        assertEquals(ChartPatternEngine.Status.DETECTED,
-            PatternScanAdapter.applyLiveLifecycle(bullish, 102.0).status)
-
-        val bearish = sample(ChartPatternEngine.Direction.BEARISH).copy(neckline = 90.0)
+            PatternScanAdapter.applyLiveLifecycle(bull, 100.5).status)
         assertEquals(ChartPatternEngine.Status.READY_TO_BREAK_DOWN,
-            PatternScanAdapter.applyLiveLifecycle(bearish, 90.5).status)
-        assertEquals(ChartPatternEngine.Status.BREAKDOWN,
-            PatternScanAdapter.applyLiveLifecycle(bearish, 89.5).status)
-        assertEquals(ChartPatternEngine.Status.DETECTED,
-            PatternScanAdapter.applyLiveLifecycle(bearish, 88.0).status)
+            PatternScanAdapter.applyLiveLifecycle(bear, 89.5).status)
     }
 
 }
