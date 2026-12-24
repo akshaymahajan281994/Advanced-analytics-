@@ -3794,10 +3794,10 @@ private fun homeStockSearch(){
         val confirmationVolume=volumeStats.volume
         val averageConfirmationVolume=volumeStats.averageVolume20
         val confirmationRvol=volumeStats.relativeVolume
-        val measuredHeight=(d.upperBoundary-d.lowerBoundary).takeIf{it.isFinite()&&it>0.0}?:0.0
-        val measuredMoveTarget=if(confirmedBreak&&measuredHeight>0.0){
-         if(status=="Breakout")triggerLevel+measuredHeight else triggerLevel-measuredHeight
-        }else 0.0
+        val measuredMoveTarget=PatternMeasuredMoveTargets.calculate(
+         detection=d,candles=candleBatch.candles,
+         triggerLevel=triggerLevel
+        )?:0.0
         setups.add(PatternTradeSetup(stock.symbol,patternName,direction,status,null,0.0,0.0,null,null,context,d.qualityScore,boundary,result.ltp,d.atr,
          if(d.direction==ChartPatternEngine.Direction.BULLISH)d.lowerBoundary else if(d.direction==ChartPatternEngine.Direction.BEARISH)d.upperBoundary else 0.0,if(confirmedBreak)status else null,
          measuredMoveTarget,confirmationVolume,if(confirmedBreak)averageConfirmationVolume else 0.0,confirmationRvol))
