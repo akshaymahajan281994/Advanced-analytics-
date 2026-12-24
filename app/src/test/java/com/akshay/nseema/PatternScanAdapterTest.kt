@@ -335,9 +335,12 @@ class PatternScanAdapterTest {
         val (completed, developing) = PatternScanAdapter.splitCompletedAndDevelopingRows(
             listOf(historical), listOf(current), "30 Min", now
         )
-        assertEquals(1, developing.size)
-        assertEquals("2026-12-23T09:15:00+05:30", developing.single().optString(0))
-        assertTrue(completed.isEmpty())
+        // 09:15 IST and 03:45 UTC are the same candle. At 10:00 IST
+        // its 30-minute period is complete, and the current-session row wins.
+        assertTrue(developing.isEmpty())
+        assertEquals(1, completed.size)
+        assertEquals("2026-12-23T09:15:00+05:30", completed.single().optString(0))
+        assertEquals(102.0, completed.single().optDouble(2), 0.0)
     }
 
 }
