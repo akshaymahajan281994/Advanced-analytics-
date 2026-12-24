@@ -47,6 +47,43 @@ class ChartPatternEngineTest {
         assertTrue(ChartPatternEngine.isDisplayEligible(invalid, bull, 100.0, 100.0))
         assertTrue(!ChartPatternEngine.isDisplayEligible(detected, bull, Double.NaN, 100.0))
     }
+    @Test fun retestPatternsAreNotRemovedByGenericDirectionalEligibility() {
+        val price = 100.0
+        val level = 100.0
+        listOf(
+            ChartPatternEngine.PatternType.BULLISH_SUPPORT_RETEST,
+            ChartPatternEngine.PatternType.BEARISH_RESISTANCE_RETEST,
+            ChartPatternEngine.PatternType.BULLISH_BREAKOUT_RETEST,
+            ChartPatternEngine.PatternType.BEARISH_BREAKDOWN_RETEST
+        ).forEach { pattern ->
+            val direction = if (pattern == ChartPatternEngine.PatternType.BULLISH_SUPPORT_RETEST ||
+                pattern == ChartPatternEngine.PatternType.BULLISH_BREAKOUT_RETEST)
+                ChartPatternEngine.Direction.BULLISH else ChartPatternEngine.Direction.BEARISH
+            assertTrue(ChartPatternEngine.isDisplayEligible(
+                ChartPatternEngine.Status.DETECTED, direction, price, level, pattern
+            ))
+        }
+    }
+
+    @Test fun liveCrossingRemainsReadyUntilCompletedCandleConfirms() {
+        fun sample(direction: ChartPatternEngine.Direction) = ChartPatternEngine.Detection(
+            pattern = ChartPatternEngine.PatternType.ASCENDING_TRIANGLE,
+            direction = direction,
+            status = ChartPatternEngine.Status.READY_TO_BREAK_OUT,
+            startIndex = 1, endIndex = 20,
+            startTimestamp = 1L, detectedTimestamp = 20L,
+            upperBoundary = 100.0, lowerBoundary = 90.0, neckline = 100.0,
+            latestClose = 99.0, atr = 2.0,
+            upperDistancePct = 1.0, lowerDistancePct = 9.0,
+            upperDistanceAtr = 0.5, lowerDistanceAtr = 4.5,
+            proximityLabel = "Near", volumeRatio = null, swingPoints = emptyList()
+        )
+        assertEquals(ChartPatternEngine.Status.READY_TO_BREAK_OUT,
+            ChartPatternEngine.liveStatus(sample(ChartPatternEngine.Direction.BULLISH), 101.5))
+        assertEquals(ChartPatternEngine.Status.READY_TO_BREAK_DOWN,
+            ChartPatternEngine.liveStatus(sample(ChartPatternEngine.Direction.BEARISH).copy(neckline = 90.0), 88.5))
+    }
+
     @Test fun rejectsInvalidOrInsufficientInput() {
         assertTrue(ChartPatternEngine.detect(emptyList()).isEmpty())
         val invalid = candles(List(40) { 100.0 }).toMutableList()
