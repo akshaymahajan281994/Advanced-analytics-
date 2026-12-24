@@ -1476,5 +1476,5 @@ internal object ChartPatternEngine {
     }
 
     private const val MIN_SWING_REVERSAL_ATR = 0.85
-    const val DETECTOR_VERSION = 29
+    const val DETECTOR_VERSION = 30
 }

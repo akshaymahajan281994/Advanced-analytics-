@@ -2165,7 +2165,7 @@ private fun homeStockSearch(){
   content.addView(btn("Run 5-year EMA backtest"){runHistoricalBacktest(s)}.apply{layoutParams=LinearLayout.LayoutParams(-1,dp(42)).also{it.topMargin=dp(2);it.bottomMargin=dp(14)}})
   // Saved-stock watchlist removed; market scanning feeds the main tabs.
  }
- private data class PatternTradeSetup(val symbol:String,val pattern:String,val direction:String,val status:String,val entry:Double?,val stop:Double,val target:Double,val upsidePct:Double?,val riskReward:Double?,val note:String,val qualityScore:Int=0,val neckline:Double=0.0,val ltp:Double?=null,val atr:Double=0.0,val invalidationLevel:Double=0.0,val candleConfirmedStatus:String?=null,val tentativeTarget:Double=0.0,val confirmationVolume:Double=0.0,val confirmationAverageVolume20:Double=0.0,val confirmationRelativeVolume:Double=0.0)
+ private data class PatternTradeSetup(val symbol:String,val pattern:String,val direction:String,val status:String,val entry:Double?,val stop:Double,val target:Double,val upsidePct:Double?,val riskReward:Double?,val note:String,val qualityScore:Int=0,val neckline:Double=0.0,val ltp:Double?=null,val atr:Double=0.0,val invalidationLevel:Double=0.0,val candleConfirmedStatus:String?=null,val tentativeTarget:Double=0.0,val confirmationVolume:Double=0.0,val confirmationAverageVolume20:Double=0.0,val confirmationRelativeVolume:Double=0.0,val targetLifecycleStatus:String="TENTATIVE")
  private data class AtrSwingPoint(val index:Int,val price:Double,val isHigh:Boolean,val atr:Double)
  private fun atrBasedPatternSwings(rows:List<org.json.JSONArray>,lookback:Int=80):List<AtrSwingPoint>{
   data class Bar(val high:Double,val low:Double,val close:Double)
@@ -3566,44 +3566,8 @@ private fun homeStockSearch(){
     // merely because its unfinished geometry no longer qualifies as a pattern.
     val showProvisional=liveBatch!=null
     val displayBatch=liveBatch?:provisionalBatch?:batch
-    val detection=provisionalDetection?:confirmedDetection?:selectedSetup?.let{setup->
-     val type=ChartPatternEngine.PatternType.values().firstOrNull{candidate->
-      candidate.name.replace('_',' ').equals(pattern.removePrefix("Possible ").trim(),true)
-     }?:throw IllegalStateException("Saved setup has no supported chart pattern type: "+pattern)
-     val bullish=setup.direction.equals("Bullish",true)
-     val candleHigh=displayBatch.candles.maxOfOrNull{it.high}?:0.0
-     val candleLow=displayBatch.candles.minOfOrNull{it.low}?:0.0
-     val validLevels=listOf(setup.neckline,setup.target,setup.invalidationLevel).filter{it.isFinite()&&it>0.0}
-     val upperCandidate=if(bullish) maxOf(setup.neckline,setup.target.takeIf{it>0.0}?:setup.neckline)
-       else maxOf(setup.neckline,setup.invalidationLevel.takeIf{it>0.0}?:candleHigh)
-     val lowerCandidate=if(bullish) minOf(setup.neckline,setup.invalidationLevel.takeIf{it>0.0}?:candleLow)
-       else minOf(setup.neckline,setup.target.takeIf{it>0.0}?:setup.neckline)
-     val upper=maxOf(upperCandidate,candleHigh.takeIf{it>0.0}?:upperCandidate)
-     val lower=minOf(lowerCandidate,candleLow.takeIf{it>0.0}?:lowerCandidate)
-     val neckline=setup.neckline.takeIf{it.isFinite()&&it>0.0}
-      ?:throw IllegalStateException("Saved setup has no valid neckline.")
-     if(!upper.isFinite()||!lower.isFinite()||lower<=0.0||upper<=lower)
-      throw IllegalStateException("Insufficient valid candle range to render saved pattern.")
-     val first=displayBatch.candles.first()
-     val last=displayBatch.candles.last()
-     val atr=setup.atr.takeIf{it.isFinite()&&it>0.0}?:((upper-lower)/14.0).coerceAtLeast(last.close*0.001)
-     ChartPatternEngine.Detection(
-      pattern=type,direction=if(bullish)ChartPatternEngine.Direction.BULLISH else ChartPatternEngine.Direction.BEARISH,
-      status=when(setup.status){
-       "Breakout"->ChartPatternEngine.Status.BREAKOUT
-       "Breakdown"->ChartPatternEngine.Status.BREAKDOWN
-       else->if(bullish)ChartPatternEngine.Status.READY_TO_BREAK_OUT else ChartPatternEngine.Status.READY_TO_BREAK_DOWN
-      },
-      startIndex=0,endIndex=displayBatch.candles.lastIndex,startTimestamp=first.timestamp,detectedTimestamp=last.timestamp,
-      upperBoundary=upper,lowerBoundary=lower,neckline=neckline,latestClose=last.close,atr=atr,
-      upperDistancePct=kotlin.math.abs(upper-last.close)/last.close*100.0,
-      lowerDistancePct=kotlin.math.abs(last.close-lower)/last.close*100.0,
-      upperDistanceAtr=kotlin.math.abs(upper-last.close)/atr,
-      lowerDistanceAtr=kotlin.math.abs(last.close-lower)/atr,
-      proximityLabel="Saved scanner structure · candle-range fallback",volumeRatio=null,swingPoints=emptyList(),
-      qualityScore=setup.qualityScore,timeframe=tf
-     )
-    }?:throw IllegalStateException("No matching confirmed or developing formation in the latest Upstox candles.")
+    val detection=provisionalDetection?:confirmedDetection
+     ?:throw IllegalStateException("This formation is no longer structurally present in the latest candles. Rescan before opening its chart.")
     runOnUiThread{
      if(isFinishing)return@runOnUiThread
      val chart=PatternChartOverlayView(
@@ -3798,9 +3762,24 @@ private fun homeStockSearch(){
          detection=d,candles=candleBatch.candles,
          triggerLevel=triggerLevel
         )?:0.0
+        // A target is achieved only by a traded high/low on or after the first
+        // completed candle that confirmed this exact formation's trigger.
+        val confirmationIndex=if(confirmedBreak) (d.endIndex+1 until candleBatch.candles.size).firstOrNull{index->
+         if(d.direction==ChartPatternEngine.Direction.BULLISH)candleBatch.candles[index].close>triggerLevel
+         else candleBatch.candles[index].close<triggerLevel
+        } else null
+        val targetHit=if(measuredMoveTarget>0.0&&confirmationIndex!=null) PatternTargetLifecycle.firstHit(
+         candleBatch.candles.map{bar->PatternTargetLifecycle.Bar(bar.timestamp,bar.high,bar.low)},
+         measuredMoveTarget,d.direction==ChartPatternEngine.Direction.BULLISH,confirmationIndex
+        ) else null
+        val targetLifecycleStatus=when{
+         targetHit!=null->"ACHIEVED"
+         confirmedBreak->"ACTIVE"
+         else->"TENTATIVE"
+        }
         setups.add(PatternTradeSetup(stock.symbol,patternName,direction,status,null,0.0,0.0,null,null,context,d.qualityScore,boundary,result.ltp,d.atr,
          if(d.direction==ChartPatternEngine.Direction.BULLISH)d.lowerBoundary else if(d.direction==ChartPatternEngine.Direction.BEARISH)d.upperBoundary else 0.0,if(confirmedBreak)status else null,
-         measuredMoveTarget,confirmationVolume,if(confirmedBreak)averageConfirmationVolume else 0.0,confirmationRvol))
+         measuredMoveTarget,confirmationVolume,if(confirmedBreak)averageConfirmationVolume else 0.0,confirmationRvol,targetLifecycleStatus))
        }
        // Run a second, isolated detector pass on the still-forming candle.
        // Provisional results are explicitly labelled and never enter simulation
@@ -4009,7 +3988,15 @@ private fun homeStockSearch(){
      else->"Very strong"
     }
     val details=LinearLayout(this).apply{orientation=1;setPadding(dp(47),dp(8),0,0)}
-    if(p.tentativeTarget>0.0)details.addView(txt("Tentative target · "+money(p.tentativeTarget),10f,positive(),true))
+    if(p.tentativeTarget>0.0){
+     val targetLabel=when(p.targetLifecycleStatus){
+      "ACHIEVED"->"TARGET ACHIEVED"
+      "ACTIVE"->"Confirmed target"
+      else->"Tentative target"
+     }
+     val targetColor=if(p.targetLifecycleStatus=="ACHIEVED")muted() else positive()
+     details.addView(txt(targetLabel+" · "+money(p.tentativeTarget),10f,targetColor,true))
+    }
     details.addView(txt("Confirmation candle volume · "+volumeText,9f,ink()))
     details.addView(txt("Previous 20-candle average · "+averageText,9f,muted()))
     details.addView(txt("Relative volume · "+rvolText+" · "+strength,9f,muted(),true))
