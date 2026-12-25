@@ -190,7 +190,7 @@ internal class PatternChartOverlayView(
         // Re-run the existing detector on the updated OHLC series while
         // retaining the selected formation identity and neckline anchor.
         val prior = detection
-        val candidates = ChartPatternEngine.detect(candles, timeframe = prior.timeframe).filter { candidate ->
+        val candidates = ChartPatternEngine.detect(candles, timeframe = prior.timeframe, includeAwayFromTrigger = true).filter { candidate ->
             candidate.pattern == prior.pattern && candidate.direction == prior.direction
         }
         val anchor = prior.neckline?.takeIf { it.isFinite() && it > 0.0 }
@@ -487,6 +487,47 @@ internal class PatternChartOverlayView(
         // Every overlay is derived from the exact pivots accepted by the detector.
         // Do not substitute unrelated recent chart swings: that can make the
         // displayed wedge/triangle disagree with the detected formation.
+        fun drawFormation() {
+            val endIdx = candles.indexOfFirst { it.timestamp == detection.endTimestamp }
+            if (endIdx < 0) return
+            val startIdx = candles.indexOfFirst { it.timestamp >= detection.startTimestamp }
+            if (startIdx < 0 || startIdx > endIdx) return
+            val shift = endIdx - detection.endIndex
+            fun up(i: Int) = y(detection.upperBoundary + detection.upperSlope * (i - endIdx))
+            fun low(i: Int) = y(detection.lowerBoundary + detection.lowerSlope * (i - endIdx))
+            fun segment(a: Int, b: Int, upper: Boolean, dashed: Boolean) {
+                paint.color = if (upper) blue else amber
+                paint.style = Paint.Style.STROKE
+                paint.strokeWidth = 2.6f * d
+                paint.pathEffect = if (dashed) android.graphics.DashPathEffect(floatArrayOf(7f * d, 4f * d), 0f) else null
+                canvas.drawPath(Path().apply {
+                    moveTo(x(a), if (upper) up(a) else low(a))
+                    lineTo(x(b), if (upper) up(b) else low(b))
+                }, paint)
+                paint.pathEffect = null
+                paint.style = Paint.Style.FILL
+            }
+            canvas.save()
+            canvas.clipRect(left, top, right, bottom)
+            val area = Path().apply {
+                moveTo(x(startIdx), up(startIdx))
+                lineTo(x(endIdx), up(endIdx))
+                lineTo(x(endIdx), low(endIdx))
+                lineTo(x(startIdx), low(startIdx))
+                close()
+            }
+            paint.color = Color.argb(30, Color.red(blue), Color.green(blue), Color.blue(blue))
+            canvas.drawPath(area, paint)
+            for (upper in listOf(true, false)) {
+                segment(startIdx, endIdx, upper, false)
+                segment(endIdx, candles.lastIndex, upper, true)
+            }
+            canvas.restore()
+            val moved = detection.swingPoints.map { it.copy(index = it.index + shift) }
+            drawSwings(moved.filter { it.isHigh }, blue, connect = false)
+            drawSwings(moved.filter { !it.isHigh }, amber, connect = false)
+        }
+
         val patternHighs = detection.swingPoints.filter { it.isHigh }.sortedBy { it.index }
         val patternLows = detection.swingPoints.filter { !it.isHigh }.sortedBy { it.index }
 
@@ -577,27 +618,10 @@ internal class PatternChartOverlayView(
                     }
                 }
             }
-            ChartPatternEngine.PatternType.DESCENDING_TRIANGLE -> {
-                drawSwings(patternHighs.takeLast(4), blue, connect=false)
-                drawSwings(patternLows.takeLast(4), amber, connect=false)
-            }
-            ChartPatternEngine.PatternType.ASCENDING_TRIANGLE -> {
-                val triangleHighs = detection.swingPoints.filter { it.isHigh }.sortedBy { it.index }
-                val triangleLows = detection.swingPoints.filter { !it.isHigh }.sortedBy { it.index }
-                drawSwings(triangleHighs, blue, connect=false)
-                drawSwings(triangleLows, amber, connect=false)
-                if (triangleLows.size >= 2) {
-                    paint.color=amber; paint.style=Paint.Style.STROKE; paint.strokeWidth=2.8f*d
-                    val path=Path()
-                    path.moveTo(x(triangleLows.first().index),y(triangleLows.first().price))
-                    path.lineTo(x(triangleLows.last().index),y(triangleLows.last().price))
-                    canvas.drawPath(path,paint); paint.style=Paint.Style.FILL
-                }
-            }
-            ChartPatternEngine.PatternType.SYMMETRICAL_TRIANGLE, ChartPatternEngine.PatternType.RECTANGLE -> {
-                drawSwings(patternHighs.takeLast(4), blue, connect=false)
-                drawSwings(patternLows.takeLast(4), amber, connect=false)
-            }
+            ChartPatternEngine.PatternType.DESCENDING_TRIANGLE,
+            ChartPatternEngine.PatternType.ASCENDING_TRIANGLE,
+            ChartPatternEngine.PatternType.SYMMETRICAL_TRIANGLE,
+            ChartPatternEngine.PatternType.RECTANGLE -> drawFormation()
             ChartPatternEngine.PatternType.BULLISH_SUPPORT_RETEST,
             ChartPatternEngine.PatternType.BEARISH_RESISTANCE_RETEST,
             ChartPatternEngine.PatternType.BULLISH_BREAKOUT_RETEST,
@@ -644,12 +668,7 @@ internal class PatternChartOverlayView(
             ChartPatternEngine.PatternType.BEARISH_TRENDLINE_RETEST,
             ChartPatternEngine.PatternType.BEARISH_TRENDLINE_REVERSAL ->
                 drawRegression(patternHighs.takeLast(4).ifEmpty { patternLows.takeLast(4) }, blue)
-            ChartPatternEngine.PatternType.SYMMETRICAL_TRIANGLE,
-            ChartPatternEngine.PatternType.ASCENDING_TRIANGLE,
-            ChartPatternEngine.PatternType.DESCENDING_TRIANGLE -> {
-                drawRegression(patternHighs.takeLast(4), blue)
-                drawRegression(patternLows.takeLast(4), amber)
-            }
+
             ChartPatternEngine.PatternType.RISING_WEDGE,
             ChartPatternEngine.PatternType.FALLING_WEDGE,
             ChartPatternEngine.PatternType.BROADENING_TOP,

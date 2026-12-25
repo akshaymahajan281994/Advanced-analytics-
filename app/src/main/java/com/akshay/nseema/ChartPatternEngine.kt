@@ -91,7 +91,10 @@ internal object ChartPatternEngine {
         val volumeLabel: String = "Volume unavailable",
         val qualityScore: Int = 0,
         val detectorVersion: Int = DETECTOR_VERSION,
-        val timeframe: String = "Daily"
+        val timeframe: String = "Daily",
+        val upperSlope: Double = 0.0,
+        val lowerSlope: Double = 0.0,
+        val endTimestamp: Long = 0L
     )
 
     private data class Candidate(
@@ -102,7 +105,9 @@ internal object ChartPatternEngine {
         val upper: Double,
         val lower: Double,
         val neckline: Double?,
-        val swings: List<SwingPoint>
+        val swings: List<SwingPoint>,
+        val upperSlope: Double = 0.0,
+        val lowerSlope: Double = 0.0
     )
 
     fun detect(candles: List<Candle>, pivotSideBars: Int = 3, timeframe: String = "Daily", includeAwayFromTrigger: Boolean = false): List<Detection> {
@@ -361,61 +366,54 @@ internal object ChartPatternEngine {
 
     private fun addTriangleAndRectangle(bars: List<Candle>, pivots: List<SwingPoint>, out: MutableList<Candidate>) {
         val atr = wilderAtr(bars, 14)
-        val highs = pivots.filter { it.isHigh }.takeLast(5)
-        val lows = pivots.filter { !it.isHigh }.takeLast(5)
-        // Require repeated tests of both boundaries; two isolated pivots are insufficient.
-        if (highs.size < 2 || lows.size < 2) return
-        val selected = (highs + lows).sortedBy { it.index }
-        val start = selected.first().index
-        val end = selected.last().index
-        if (end - start < 12) return
-
-        val upperFit = fitLine(highs)
-        val lowerFit = fitLine(lows)
-        val upperMean = highs.map { it.price }.average()
-        val lowerMean = lows.map { it.price }.average()
-        if (upperMean <= lowerMean) return
-        val upperTolerance = max(atr * 0.90, upperMean * 0.009)
-        val lowerTolerance = max(atr * 0.75, lowerMean * 0.007)
-        val upperFlat = highs.maxOf { it.price } - highs.minOf { it.price } <= upperTolerance
-        val lowerFlat = lows.maxOf { it.price } - lows.minOf { it.price } <= lowerTolerance
-        // R² is unstable for nearly horizontal boundaries with little variance.
-        // Their independent ATR-based flatness check is the appropriate fit test.
-        if ((!upperFlat && upperFit.rSquared < 0.45) ||
-            (!lowerFlat && lowerFit.rSquared < 0.45)) return
-        val lowerSlope = lowerFit.slope
-        val upperSlope = upperFit.slope
-        val lowerRising = lowerSlope > max(lowerMean * 0.00035, atr * 0.025)
-        val lowerStepsUp = lows.zipWithNext().count { (a, b) ->
-            b.price > a.price + lowerTolerance * 0.20
-        } >= (lows.size - 1).coerceAtMost(2)
-        val upperFalling = upperSlope < -max(upperMean * 0.00035, atr * 0.025)
-        val upperStepsDown = highs.zipWithNext().count { (a, b) ->
-            b.price < a.price - upperTolerance * 0.20
-        } >= (highs.size - 1).coerceAtMost(2)
-        val upperAtStart = upperFit.at(start)
-        val lowerAtStart = lowerFit.at(start)
-        val upperAtEnd = upperFit.at(end)
-        val lowerAtEnd = lowerFit.at(end)
-        val startWidth = upperAtStart - lowerAtStart
-        val endWidth = upperAtEnd - lowerAtEnd
-        val convergesCleanly = startWidth > atr * 1.5 &&
-            endWidth > atr * 0.5 && endWidth < startWidth * 0.82 &&
-            upperAtEnd > lowerAtEnd
-
-        when {
-            upperFlat && lowerRising && lowerStepsUp && upperAtEnd > lowerAtEnd ->
-                out += Candidate(PatternType.ASCENDING_TRIANGLE, Direction.BULLISH, start, end,
-                    upperAtEnd, lowerAtEnd, upperAtEnd, selected)
-            lowerFlat && upperFalling && upperStepsDown && upperAtEnd > lowerAtEnd ->
-                out += Candidate(PatternType.DESCENDING_TRIANGLE, Direction.BEARISH, start, end,
-                    upperAtEnd, lowerAtEnd, lowerAtEnd, selected)
-            upperFalling && lowerRising && convergesCleanly ->
-                out += Candidate(PatternType.SYMMETRICAL_TRIANGLE, Direction.NEUTRAL, start, end,
-                    upperAtEnd, lowerAtEnd, null, selected)
-            upperFlat && lowerFlat ->
-                out += Candidate(PatternType.RECTANGLE, Direction.NEUTRAL, start, end,
-                    upperFit.at(end), lowerFit.at(end), null, selected)
+        if (atr <= 0.0) return
+        val tol = max(atr * 0.75, bars.last().close * 0.005)
+        val found = mutableListOf<Candidate>()
+        for (side in listOf(2, 3, 4)) {
+            val p = confirmedPivots(bars, side).filter { it.index >= bars.lastIndex - 90 }
+            for (skip in 0..2) for (n in 4..8) {
+                val w = p.dropLast(skip).takeLast(n)
+                if (w.size < n) continue
+                val start = w.first().index
+                val end = w.last().index
+                val span = end - start
+                if (span < 12) continue
+                val highs = w.filter { it.isHigh }
+                val lows = w.filter { !it.isHigh }
+                if (highs.size < 2 || lows.size < 2) continue
+                val up = fitLine(highs)
+                val lo = fitLine(lows)
+                if (highs.any { abs(it.price - up.at(it.index)) > tol } ||
+                    lows.any { abs(it.price - lo.at(it.index)) > tol }) continue
+                val upMove = up.slope * span
+                val loMove = lo.slope * span
+                val upFlat = abs(upMove) <= atr * 0.8
+                val loFlat = abs(loMove) <= atr * 0.8
+                val startW = up.at(start) - lo.at(start)
+                val endW = up.at(end) - lo.at(end)
+                if (startW < atr * 1.5 || endW <= 0.0) continue
+                val type = when {
+                    upFlat && loFlat -> PatternType.RECTANGLE
+                    upFlat && loMove > atr * 0.8 -> PatternType.ASCENDING_TRIANGLE
+                    loFlat && upMove < -atr * 0.8 -> PatternType.DESCENDING_TRIANGLE
+                    up.slope < 0 && lo.slope > 0 && endW < startW * 0.82 -> PatternType.SYMMETRICAL_TRIANGLE
+                    else -> continue
+                }
+                val dir = when (type) {
+                    PatternType.ASCENDING_TRIANGLE -> Direction.BULLISH
+                    PatternType.DESCENDING_TRIANGLE -> Direction.BEARISH
+                    else -> Direction.NEUTRAL
+                }
+                val neck = when (dir) {
+                    Direction.BULLISH -> up.at(end)
+                    Direction.BEARISH -> lo.at(end)
+                    Direction.NEUTRAL -> null
+                }
+                found += Candidate(type, dir, start, end, up.at(end), lo.at(end), neck, w, up.slope, lo.slope)
+            }
+        }
+        found.groupBy { it.type }.values.forEach { group ->
+            out += group.maxWith(compareBy<Candidate> { it.end }.thenBy { it.swings.size })
         }
     }
 
@@ -1190,7 +1188,10 @@ internal object ChartPatternEngine {
                 bars = bars, candidate = c, status = status, volumeScore = volumeScore,
                 volumeRatio = volumeRatio, nearestAtr = nearestAtr
             ),
-            timeframe = timeframe
+            timeframe = timeframe,
+            upperSlope = c.upperSlope,
+            lowerSlope = c.lowerSlope,
+            endTimestamp = bars[c.end].timestamp
         )
     }
 
