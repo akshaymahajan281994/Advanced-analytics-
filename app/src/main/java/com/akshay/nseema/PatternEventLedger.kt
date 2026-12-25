@@ -48,6 +48,9 @@ internal object PatternEventLedger {
         require(snapshot.targetPrice == null || (snapshot.targetPrice.isFinite() && snapshot.targetPrice > 0.0))
         require(history.all { it.patternId == snapshot.patternId })
         if (history.lastOrNull()?.timestamp?.let { snapshot.timestamp < it } == true) return history
+        // A completed candle is immutable: ignore a second snapshot for its timestamp.
+        // Developing candles remain pollable so later wick extremes are captured.
+        if (snapshot.completedCandle && history.lastOrNull()?.timestamp == snapshot.timestamp) return history
 
         val events = history.toMutableList()
         fun add(type: EventType) {
