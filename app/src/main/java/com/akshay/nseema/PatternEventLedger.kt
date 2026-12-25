@@ -91,13 +91,24 @@ internal object PatternEventLedger {
             }
         }
 
-        // Target achievement is based on the candle's traded range, not its close.
+        // Target achievement is based on the traded range from the same
+        // candle that confirms the move onward. Use the updated event list so
+        // a breakout candle that already trades through its measured target is
+        // recorded immediately rather than one polling cycle late.
         val target = snapshot.targetPrice
-        if (target != null && history.none { it.type == EventType.TARGET_ACHIEVED }) {
+        if (target != null && events.none { it.type == EventType.TARGET_ACHIEVED }) {
+            val latestConfirmation = events.lastOrNull {
+                it.type == EventType.CONFIRMED_BREAKOUT || it.type == EventType.CONFIRMED_BREAKDOWN
+            }
+            val latestReturn = events.indexOfLast { it.type == EventType.RETURNED_INSIDE }
+            val confirmationIndex = latestConfirmation?.let { confirmation ->
+                events.indexOfLast { it === confirmation }
+            } ?: -1
+            val confirmedInCurrentCycle = confirmationIndex > latestReturn
             val targetHit = when {
-                history.any { it.type == EventType.CONFIRMED_BREAKOUT } &&
-                    lastCycleEvent != EventType.CONFIRMED_BREAKDOWN -> snapshot.intrabarHigh >= target
-                history.any { it.type == EventType.CONFIRMED_BREAKDOWN } -> snapshot.intrabarLow <= target
+                !confirmedInCurrentCycle -> false
+                latestConfirmation?.type == EventType.CONFIRMED_BREAKOUT -> snapshot.intrabarHigh >= target
+                latestConfirmation?.type == EventType.CONFIRMED_BREAKDOWN -> snapshot.intrabarLow <= target
                 else -> false
             }
             if (targetHit) add(EventType.TARGET_ACHIEVED)
