@@ -83,6 +83,18 @@ internal object PatternEventLedger {
             snapshot.close < snapshot.lowerBoundary -> EventType.CONFIRMED_BREAKDOWN
             else -> null
         }
+        val distanceToUpperPct = (snapshot.upperBoundary - snapshot.close) / snapshot.upperBoundary * 100.0
+        val distanceToLowerPct = (snapshot.close - snapshot.lowerBoundary) / snapshot.lowerBoundary * 100.0
+        val latestApproachReset = maxOf(
+            history.indexOfLast { it.type == EventType.RETURNED_INSIDE },
+            history.indexOfLast { it.type == EventType.FAILED_BREAKOUT || it.type == EventType.FAILED_BREAKDOWN }
+        )
+        val approachCycle = history.drop(latestApproachReset + 1)
+        if (snapshot.completedCandle && confirmed == null &&
+            minOf(distanceToUpperPct, distanceToLowerPct) in 0.0..1.0 &&
+            approachCycle.none { it.type == EventType.APPROACHING }) {
+            add(EventType.APPROACHING)
+        }
         val latestConfirmationIndex = history.indexOfLast { event ->
             event.type == EventType.CONFIRMED_BREAKOUT || event.type == EventType.CONFIRMED_BREAKDOWN
         }
