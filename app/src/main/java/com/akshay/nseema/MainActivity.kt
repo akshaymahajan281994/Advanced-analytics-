@@ -93,6 +93,7 @@ class MainActivity:Activity(){
  private var analysisInstrumentKey=""
  private var patternSetups:List<PatternTradeSetup> = emptyList()
   @Volatile private var patternQuoteRefreshRunning=false
+ @Volatile private var lastPatternCandleRefreshKey=0L
  private var patternCandidates:List<Pair<String,String>> = emptyList()
  private var patternTimeframe="Daily"
  private var patternUniverse="NIFTY50"
@@ -2657,9 +2658,14 @@ private fun homeStockSearch(){
      }
     }
     fun normaliseQuoteKey(value:String)=value.trim().replace(':','|').uppercase(Locale.US)
-    // Refresh every active setup from completed OHLC, not just provisional
-    // formations, so a prior confirmation can persist or become negated.
-    val lifecycleSetups=patternSetups.filter{it.status!="Negated"}
+    // Re-download OHLC only when the timeframe rolls into a new candle.
+    // The 10-second quote loop remains LTP-only between candle boundaries.
+    val candleRefreshKey=PatternTimeframeRules.activeCandleStartMillis(
+     patternTimeframe,java.time.OffsetDateTime.now(java.time.ZoneId.of("Asia/Kolkata"))
+    )?:0L
+    val shouldRefreshCandles=candleRefreshKey>0L&&candleRefreshKey!=lastPatternCandleRefreshKey
+    if(shouldRefreshCandles)lastPatternCandleRefreshKey=candleRefreshKey
+    val lifecycleSetups=if(shouldRefreshCandles)patternSetups.filter{it.status!="Negated"} else emptyList()
     val developingRefresh=if(lifecycleSetups.isNotEmpty())refreshDevelopingPatternSetups(token,lifecycleSetups,keyBySymbol) else emptyMap()
     val quoteBySymbol=targets.mapNotNull{(symbol,key)->
      val price=quotes[key]?:quotes.entries.firstOrNull{normaliseQuoteKey(it.key)==normaliseQuoteKey(key)}?.value
