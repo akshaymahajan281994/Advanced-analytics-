@@ -518,6 +518,84 @@ class ChartPatternEngineTest {
         })
     }
 
+    @Test fun descendingTriangleRequiresFallingHighsAndRepeatedFlatSupport() {
+        val rows = structuralCandles(
+            baseClose = 115.0,
+            special = mapOf(
+                35 to (130.0 to 115.0),
+                40 to (115.0 to 110.0),
+                45 to (125.0 to 115.0),
+                50 to (115.0 to 110.1),
+                55 to (120.0 to 115.0),
+                60 to (115.0 to 109.9)
+            )
+        ).toMutableList().apply {
+            val i = lastIndex
+            this[i] = this[i].copy(open = 110.5, high = 111.0, low = 110.0, close = 110.5)
+        }
+        val result = ChartPatternEngine.detect(rows).firstOrNull {
+            it.pattern == ChartPatternEngine.PatternType.DESCENDING_TRIANGLE
+        }
+        assertTrue("Three falling resistance tests and three flat support tests should qualify", result != null)
+        assertTrue(result!!.swingPoints.count { it.isHigh } >= 3)
+        assertTrue(result.swingPoints.count { !it.isHigh } >= 3)
+        val highs = result.swingPoints.filter { it.isHigh }
+        val lows = result.swingPoints.filter { !it.isHigh }
+        assertTrue(highs.zipWithNext().all { (a, b) -> b.price < a.price })
+        assertTrue(lows.maxOf { it.price } - lows.minOf { it.price } <= result.atr * 1.25)
+    }
+
+    @Test fun symmetricalTriangleRequiresConvergingLowerHighsAndHigherLows() {
+        val rows = structuralCandles(
+            baseClose = 110.0,
+            special = mapOf(
+                35 to (130.0 to 110.0),
+                40 to (110.0 to 90.0),
+                45 to (125.0 to 110.0),
+                50 to (110.0 to 95.0),
+                55 to (120.0 to 110.0),
+                60 to (110.0 to 100.0)
+            )
+        ).toMutableList().apply {
+            val i = lastIndex
+            this[i] = this[i].copy(open = 119.5, high = 120.0, low = 119.0, close = 119.5)
+        }
+        val result = ChartPatternEngine.detect(rows).firstOrNull {
+            it.pattern == ChartPatternEngine.PatternType.SYMMETRICAL_TRIANGLE
+        }
+        assertTrue("Falling highs and rising lows with narrowing range should qualify", result != null)
+        val highs = result!!.swingPoints.filter { it.isHigh }
+        val lows = result.swingPoints.filter { !it.isHigh }
+        assertTrue(highs.zipWithNext().all { (a, b) -> b.price < a.price })
+        assertTrue(lows.zipWithNext().all { (a, b) -> b.price > a.price })
+        assertTrue(result.upperBoundary > result.lowerBoundary)
+    }
+
+    @Test fun rectangleRequiresRepeatedHorizontalResistanceAndSupport() {
+        val rows = structuralCandles(
+            baseClose = 110.0,
+            special = mapOf(
+                35 to (120.0 to 110.0),
+                40 to (110.0 to 100.0),
+                45 to (120.2 to 110.0),
+                50 to (110.0 to 100.1),
+                55 to (119.9 to 110.0),
+                60 to (110.0 to 99.9)
+            )
+        ).toMutableList().apply {
+            val i = lastIndex
+            this[i] = this[i].copy(open = 119.5, high = 120.0, low = 119.0, close = 119.5)
+        }
+        val result = ChartPatternEngine.detect(rows).firstOrNull {
+            it.pattern == ChartPatternEngine.PatternType.RECTANGLE
+        }
+        assertTrue("Repeated reactions at both horizontal boundaries should qualify", result != null)
+        assertTrue(result!!.direction == ChartPatternEngine.Direction.NEUTRAL)
+        assertTrue(result.swingPoints.count { it.isHigh } >= 3)
+        assertTrue(result.swingPoints.count { !it.isHigh } >= 3)
+        assertTrue(result.upperBoundary > result.lowerBoundary)
+    }
+
     @Test fun headAndShouldersRequiresFiveAlternatingStructuralPivots() {
         val rows = structuralCandles(
             baseClose = 115.0,
