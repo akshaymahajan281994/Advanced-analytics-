@@ -4197,13 +4197,13 @@ private fun homeStockSearch(){
   val minLabel=txt("Minimum · $selectedQualityMin",9f,muted(),true)
   val maxLabel=txt("Maximum · $selectedQualityMax",9f,muted(),true)
   qualityBox.addView(minLabel)
-  qualityBox.addView(qualitySeek(selectedQualityMin){v->
+  qualityBox.addView(qualitySeek(selectedQualityMin,{v->
    selectedQualityMin=v.coerceAtMost(selectedQualityMax)
    qualityPrefs.edit().putInt("pattern_quality_min",selectedQualityMin).apply()
    minLabel.text="Minimum · $selectedQualityMin";qualityValue.text="$selectedQualityMin–$selectedQualityMax"
   },{render("Patterns")})
   qualityBox.addView(maxLabel)
-  qualityBox.addView(qualitySeek(selectedQualityMax){v->
+  qualityBox.addView(qualitySeek(selectedQualityMax,{v->
    selectedQualityMax=v.coerceAtLeast(selectedQualityMin)
    qualityPrefs.edit().putInt("pattern_quality_max",selectedQualityMax).apply()
    maxLabel.text="Maximum · $selectedQualityMax";qualityValue.text="$selectedQualityMin–$selectedQualityMax"
