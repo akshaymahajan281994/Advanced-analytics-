@@ -149,13 +149,21 @@ internal object PatternScanAdapter {
     internal fun applyLiveLifecycle(detection: ChartPatternEngine.Detection, livePrice: Double): ChartPatternEngine.Detection {
         if (!livePrice.isFinite() || livePrice <= 0.0 ||
             detection.status in setOf(
-                ChartPatternEngine.Status.BREAKOUT,
-                ChartPatternEngine.Status.BREAKDOWN,
                 ChartPatternEngine.Status.FAILED_BREAKOUT,
                 ChartPatternEngine.Status.FAILED_BREAKDOWN,
                 ChartPatternEngine.Status.INVALIDATED
             )) return detection
-        val status = ChartPatternEngine.liveStatus(detection, livePrice)
+        val status = if (detection.status == ChartPatternEngine.Status.BREAKOUT ||
+            detection.status == ChartPatternEngine.Status.BREAKDOWN) {
+            val bullish = detection.status == ChartPatternEngine.Status.BREAKOUT
+            val boundary = if (bullish) detection.upperBoundary + detection.upperSlope *
+                ((detection.endIndex + 1) - detection.endIndex)
+                else detection.lowerBoundary + detection.lowerSlope *
+                ((detection.endIndex + 1) - detection.endIndex)
+            if (bullish && livePrice <= boundary) ChartPatternEngine.Status.FAILED_BREAKOUT
+            else if (!bullish && livePrice >= boundary) ChartPatternEngine.Status.FAILED_BREAKDOWN
+            else detection.status
+        } else ChartPatternEngine.liveStatus(detection, livePrice)
         return detection.copy(
             status = status,
             latestClose = livePrice,

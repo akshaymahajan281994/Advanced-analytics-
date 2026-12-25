@@ -386,7 +386,7 @@ internal object ChartPatternEngine {
         val found = mutableListOf<Candidate>()
         for (side in listOf(2, 3, 4)) {
             val p = confirmedPivots(bars, side).filter { it.index >= bars.lastIndex - 90 }
-            for (skip in 0..2) for (n in 4..8) {
+            for (skip in 0..2) for (n in 5..8) {
                 val w = p.dropLast(skip).takeLast(n)
                 if (w.size < n) continue
                 val start = w.first().index
@@ -398,8 +398,9 @@ internal object ChartPatternEngine {
                 if (highs.size < 2 || lows.size < 2) continue
                 val up = fitLine(highs)
                 val lo = fitLine(lows)
-                if (highs.any { abs(it.price - up.at(it.index)) > tol } ||
-                    lows.any { abs(it.price - lo.at(it.index)) > tol }) continue
+                val lineTolerance = max(atr * 0.05, bars.last().close * 0.0005)
+                if (highs.any { abs(it.price - up.at(it.index)) > lineTolerance } ||
+                    lows.any { abs(it.price - lo.at(it.index)) > lineTolerance }) continue
                 val upMove = up.slope * span
                 val loMove = lo.slope * span
                 val upFlat = abs(upMove) <= atr * 0.8
@@ -460,7 +461,9 @@ internal object ChartPatternEngine {
                 if (abs(left.price - right.price) > rimTolerance ||
                     depth < max(atr * 2.0, rim * 0.045)) continue
                 val handleStart = right.index
-                val handleBars = bars.drop(handleStart + 1)
+                val firstRimBreak = (right.index + 1 until bars.size).firstOrNull { bars[it].close > rim }
+                val handleEnd = (firstRimBreak?.minus(1) ?: bars.lastIndex)
+                val handleBars = if (handleEnd > handleStart) bars.subList(handleStart + 1, handleEnd + 1) else emptyList()
                 if (handleBars.size !in 3..15) continue
                 val handleLow = handleBars.minOf { it.low }
                 val handleHigh = handleBars.maxOf { it.high }
@@ -493,7 +496,9 @@ internal object ChartPatternEngine {
                 val depth = peak.price - rim
                 if (abs(left.price - right.price) > max(rim * 0.035, atr) ||
                     depth < max(atr * 2.0, rim * 0.045)) continue
-                val handleBars = bars.drop(right.index + 1)
+                val firstRimBreak = (right.index + 1 until bars.size).firstOrNull { bars[it].close < rim }
+                val handleEnd = firstRimBreak?.minus(1) ?: bars.lastIndex
+                val handleBars = if (handleEnd > right.index) bars.subList(right.index + 1, handleEnd + 1) else emptyList()
                 if (handleBars.size !in 3..15) continue
                 val handleHigh = handleBars.maxOf { it.high }
                 val handleLow = handleBars.minOf { it.low }
@@ -549,7 +554,10 @@ internal object ChartPatternEngine {
         val atrNow = wilderAtr(bars, 14)
         val priorAtr = wilderAtr(bars.dropLast(14), 14)
         if (atrNow <= 0.0 || priorAtr <= 0.0 || atrNow / priorAtr > 0.72) return
-        val window = bars.takeLast(20)
+        // Exclude the current/trigger candle: compression is measured only from
+        // candles that preceded the latest completed bar.
+        val window = bars.dropLast(1).takeLast(20)
+        if (window.size < 20) return
         val upper = window.maxOf { it.high }
         val lower = window.minOf { it.low }
         if (upper <= lower || upper - lower > priorAtr * 5.0) return
@@ -730,28 +738,27 @@ internal object ChartPatternEngine {
                     else highSlope > 0.0 && lowSlope > 0.0
                 val highFit = fitLine(localHighs)
                 val lowFit = fitLine(localLows)
+                val widthAtStart = highFit.at(start) - lowFit.at(start)
+                val widthAtEnd = highFit.at(end) - lowFit.at(end)
                 val contracting = highFit.rSquared >= 0.45 && lowFit.rSquared >= 0.45 &&
-                    (highFit.at(end) - lowFit.at(end)) < (highFit.at(start) - lowFit.at(start)) * 0.90
-                // A flag has orderly counter-trend parallel boundaries; a pennant
-                // has converging boundaries. Sideways churn is not a flag.
-                if (counterTrend && highFit.at(end) > lowFit.at(end)) {
-                    val upper = highFit.at(end)
-                    val lower = lowFit.at(end)
-                    val swings = (localHighs + localLows).sortedBy { it.index }
-                    if (contracting) {
-                        out += Candidate(if (impulseMove > 0) PatternType.BULLISH_PENNANT else PatternType.BEARISH_PENNANT,
-                            if (impulseMove > 0) Direction.BULLISH else Direction.BEARISH,
-                            impulseStart, end, upper, lower,
-                            if (impulseMove > 0) upper else lower, swings)
-                    } else {
-                        val parallel = abs(highSlope / consHigh - lowSlope / consLow) <= 0.0012
-                        if (parallel) out += Candidate(
-                            if (impulseMove > 0) PatternType.BULLISH_FLAG else PatternType.BEARISH_FLAG,
-                            if (impulseMove > 0) Direction.BULLISH else Direction.BEARISH,
-                            impulseStart, end, upper, lower,
-                            if (impulseMove > 0) upper else lower, swings)
-                    }
-                }
+                    widthAtEnd > 0.0 && widthAtEnd < widthAtStart * 0.90
+                val parallel = abs(highSlope / consHigh - lowSlope / consLow) <= 0.0012
+                val converging = highSlope < lowSlope && contracting
+                val upper = highFit.at(end)
+                val lower = lowFit.at(end)
+                val swings = (localHighs + localLows).sortedBy { it.index }
+                // Pennants are converging consolidations and need not drift
+                // against the impulse. Flags are counter-trend parallel channels.
+                if (converging && upper > lower) out += Candidate(
+                    if (impulseMove > 0) PatternType.BULLISH_PENNANT else PatternType.BEARISH_PENNANT,
+                    if (impulseMove > 0) Direction.BULLISH else Direction.BEARISH,
+                    impulseStart, end, upper, lower,
+                    if (impulseMove > 0) upper else lower, swings, highFit.slope, lowFit.slope)
+                if (counterTrend && parallel && upper > lower) out += Candidate(
+                    if (impulseMove > 0) PatternType.BULLISH_FLAG else PatternType.BEARISH_FLAG,
+                    if (impulseMove > 0) Direction.BULLISH else Direction.BEARISH,
+                    impulseStart, end, upper, lower,
+                    if (impulseMove > 0) upper else lower, swings, highFit.slope, lowFit.slope)
             }
         }
 

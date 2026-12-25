@@ -193,12 +193,13 @@ class NseScanWorker(context: Context, params: WorkerParameters) : Worker(context
                             "months" -> today.withDayOfMonth(1)
                             else -> today
                         }
+                        val afterDailyClose = java.time.LocalTime.now(java.time.ZoneId.of("Asia/Kolkata")) >= java.time.LocalTime.of(15, 45)
                         val candleRows = allRows.filter { row ->
                             val d = runCatching { java.time.LocalDate.parse(row.optString(0).take(10)) }.getOrNull()
                             d != null && when (unit) {
                                 "weeks" -> d.with(java.time.temporal.TemporalAdjusters.previousOrSame(java.time.DayOfWeek.MONDAY)) < currentPeriod
                                 "months" -> d.withDayOfMonth(1) < currentPeriod
-                                else -> d < currentPeriod
+                                else -> d < currentPeriod || (d == today && afterDailyClose)
                             }
                         }
                         val technicalCandles = TechnicalIndicators.validCandles(candleRows.mapNotNull { row ->
@@ -537,7 +538,14 @@ private fun cachedText(fileName: String, url: String, maxAgeMs: Long): String {
         val builder = if (Build.VERSION.SDK_INT >= 26) android.app.Notification.Builder(applicationContext, channel)
             else android.app.Notification.Builder(applicationContext)
         val notification = builder.setSmallIcon(android.R.drawable.ic_dialog_info)
-            .setContentTitle("$type: $symbol").setContentText("$tf EMA 50/200 crossover detected").build()
+            .setContentTitle("$type: $symbol").setContentText(when (type) {
+                "Golden Cross" -> "$tf EMA 50 crossed above EMA 200"
+                "Death Cross" -> "$tf EMA 50 crossed below EMA 200"
+                "Breakout" -> "$tf close broke above the previous 20-candle high"
+                "Breakdown" -> "$tf close broke below the previous 20-candle low"
+                "Volume Spike" -> "$tf relative volume exceeded 2.0x"
+                else -> "$tf market signal detected"
+            }).build()
         manager.notify((symbol + type + tf).hashCode(), notification)
     }
     private class RateLimitException : Exception()
