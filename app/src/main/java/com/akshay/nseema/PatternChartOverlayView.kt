@@ -272,13 +272,10 @@ internal class PatternChartOverlayView(
             }
             ChartPatternEngine.PatternType.HEAD_AND_SHOULDERS -> rawLevels += Level(detection.neckline ?: detection.lowerBoundary, "Neckline", violet, true)
             ChartPatternEngine.PatternType.INVERSE_HEAD_AND_SHOULDERS -> rawLevels += Level(detection.neckline ?: detection.upperBoundary, "Neckline", violet, true)
-            ChartPatternEngine.PatternType.DESCENDING_TRIANGLE -> rawLevels += Level(detection.lowerBoundary, "Horizontal support", amber, false)
-            ChartPatternEngine.PatternType.ASCENDING_TRIANGLE -> rawLevels += Level(detection.upperBoundary, "Horizontal resistance", blue, false)
-            ChartPatternEngine.PatternType.SYMMETRICAL_TRIANGLE -> { }
-            ChartPatternEngine.PatternType.RECTANGLE -> {
-                rawLevels += Level(detection.upperBoundary, "Resistance", blue, false)
-                rawLevels += Level(detection.lowerBoundary, "Support", amber, false)
-            }
+            ChartPatternEngine.PatternType.DESCENDING_TRIANGLE,
+            ChartPatternEngine.PatternType.ASCENDING_TRIANGLE,
+            ChartPatternEngine.PatternType.SYMMETRICAL_TRIANGLE,
+            ChartPatternEngine.PatternType.RECTANGLE -> { }
             else -> {
                 if (detection.pattern.name.contains("RESISTANCE") || detection.direction == ChartPatternEngine.Direction.BEARISH)
                     rawLevels += Level(detection.upperBoundary, "Resistance / retest", blue, false)
