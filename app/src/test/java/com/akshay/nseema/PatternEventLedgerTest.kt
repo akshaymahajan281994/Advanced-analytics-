@@ -19,6 +19,13 @@ class PatternEventLedgerTest {
         assertTrue(events.none { it.type == PatternEventLedger.EventType.CONFIRMED_BREAKOUT })
     }
 
+    @Test fun recordsApproachingBoundaryWithoutPrematureConfirmation() {
+        val events = PatternEventLedger.append(emptyList(), snapshot(1, 104.5))
+        assertTrue(events.any { it.type == PatternEventLedger.EventType.APPROACHING })
+        assertTrue(events.none { it.type == PatternEventLedger.EventType.CONFIRMED_BREAKOUT })
+        assertTrue(events.none { it.type == PatternEventLedger.EventType.CONFIRMED_BREAKDOWN })
+    }
+
     @Test fun distinguishesWickCrossFromCloseConfirmedBreakout() {
         var events = PatternEventLedger.append(emptyList(), snapshot(1, 100.0))
         events = PatternEventLedger.append(events, snapshot(2, 103.0, high = 106.0))
