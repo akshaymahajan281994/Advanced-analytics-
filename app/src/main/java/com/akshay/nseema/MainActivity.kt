@@ -2641,9 +2641,9 @@ private fun homeStockSearch(){
      setup.symbol,patternTimeframe,completed,openRows,now,0.0
     ).firstOrNull(::samePattern) else null
     val confirmed=if(developing==null) PatternScanAdapter.detect(setup.symbol,patternTimeframe,completed,0.0).firstOrNull(::samePattern) else null
-    val lifecycleDetection=confirmed?.detection?:restorePatternGeometry(setup,completed.candles,patternTimeframe)
+    val lifecycleDetection=restorePatternGeometry(setup,completed.candles,patternTimeframe)?:confirmed?.detection
     if(lifecycleDetection!=null&&completed.candles.isNotEmpty()){
-     recordPatternLifecycleHistory(prefs.getString("pattern_universe",patternUniverse)?:patternUniverse,
+      recordPatternLifecycleHistory(patternUniverse,
       patternTimeframe,setup.symbol,lifecycleDetection,completed.candles,setup.tentativeTarget)
     }
     if(developing!=null) {
