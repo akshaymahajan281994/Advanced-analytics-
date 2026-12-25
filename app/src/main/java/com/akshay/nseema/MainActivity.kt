@@ -2668,7 +2668,8 @@ private fun homeStockSearch(){
      val d=developing.detection
      val developingBatch=PatternScanAdapter.parseDevelopingRows(completed,openRows,patternTimeframe,now)
      developingBatch?.candles?.lastOrNull()?.let{activeBar->
-      recordPatternDevelopingLifecycleSnapshot(patternUniverse,patternTimeframe,setup.symbol,d,
+      val lifecycleGeometry=restorePatternGeometry(setup,developingBatch.candles,patternTimeframe)?:d
+      recordPatternDevelopingLifecycleSnapshot(patternUniverse,patternTimeframe,setup.symbol,lifecycleGeometry,
        activeBar,developingBatch.candles.lastIndex,setup.tentativeTarget)
      }
      val boundary=when(d.direction){ChartPatternEngine.Direction.BULLISH->d.upperBoundary;ChartPatternEngine.Direction.BEARISH->d.lowerBoundary;else->if(d.upperDistanceAtr<=d.lowerDistanceAtr)d.upperBoundary else d.lowerBoundary}
