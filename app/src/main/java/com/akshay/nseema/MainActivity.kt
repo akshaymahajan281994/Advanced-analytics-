@@ -3984,8 +3984,8 @@ private fun homeStockSearch(){
          val slopedBoundary=when{
           d.direction==ChartPatternEngine.Direction.BULLISH->d.upperBoundary+d.upperSlope*(index-d.endIndex)
           d.direction==ChartPatternEngine.Direction.BEARISH->d.lowerBoundary+d.lowerSlope*(index-d.endIndex)
-          targetIsBullish->d.upperBoundary+d.upperSlope*(index-d.endIndex)
-          else->d.lowerBoundary+d.lowerSlope*(index-d.endIndex)
+          targetIsBullish->d.upperBoundary
+          else->d.lowerBoundary
          }
          slopedBoundary>0.0&&if(targetIsBullish)candleBatch.candles[index].close>slopedBoundary
          else candleBatch.candles[index].close<slopedBoundary
