@@ -392,58 +392,138 @@ internal object ChartPatternEngine {
     private fun addTriangleAndRectangle(bars: List<Candle>, pivots: List<SwingPoint>, out: MutableList<Candidate>) {
         val atr = wilderAtr(bars, 14)
         if (atr <= 0.0) return
-        val tol = max(atr * 0.75, bars.last().close * 0.005)
-        val found = mutableListOf<Candidate>()
-        for (side in listOf(2, 3, 4)) {
-            val p = confirmedPivots(bars, side).filter { it.index >= bars.lastIndex - 90 }
-            for (skip in 0..2) for (n in 5..8) {
-                val w = p.dropLast(skip).takeLast(n)
-                if (w.size < n) continue
-                val start = w.first().index
-                val end = w.last().index
+
+        // Triangle geometry uses a dedicated local-extrema stream. The general
+        // ZigZag sequence deliberately removes shallow counter-swings; doing
+        // that here would erase the progressively higher lows of an ascending
+        // triangle (or lower highs of a descending triangle).
+        val recent = collapseConsecutivePivots(
+            listOf(2, 3, 4).flatMap { side -> confirmedRangePivots(bars, side) }
+                .distinctBy { it.index to it.isHigh }
+                .sortedBy { it.index }
+                .filter { it.index < bars.lastIndex && it.index >= (bars.lastIndex - 110).coerceAtLeast(0) }
+        )
+        if (recent.size < 6) return
+
+        data class RangeFit(
+            val points: List<SwingPoint>,
+            val upper: LineFit,
+            val lower: LineFit,
+            val start: Int,
+            val end: Int
+        )
+        val candidates = mutableListOf<Candidate>()
+        // Test overlapping alternating windows, retaining full structures even
+        // when later minor pivots appear outside the formation.
+        for (length in 6..min(10, recent.size)) {
+            for (offset in 0..recent.size - length) {
+                val points = recent.subList(offset, offset + length)
+                if (points.zipWithNext().any { (a, b) -> a.isHigh == b.isHigh || b.index - a.index < 2 }) continue
+                val highs = points.filter { it.isHigh }
+                val lows = points.filter { !it.isHigh }
+                if (highs.size < 3 || lows.size < 3) continue
+                val start = points.first().index
+                val end = points.last().index
                 val span = end - start
-                if (span < 12) continue
-                val highs = w.filter { it.isHigh }
-                val lows = w.filter { !it.isHigh }
-                if (highs.size < 2 || lows.size < 2) continue
-                val up = fitLine(highs)
-                val lo = fitLine(lows)
-                val lineTolerance = max(atr * 0.05, bars.last().close * 0.0005)
-                if (highs.any { abs(it.price - up.at(it.index)) > lineTolerance } ||
-                    lows.any { abs(it.price - lo.at(it.index)) > lineTolerance }) continue
-                val upMove = up.slope * span
-                val loMove = lo.slope * span
-                val upFlat = abs(upMove) <= atr * 0.8
-                val loFlat = abs(loMove) <= atr * 0.8
-                val startW = up.at(start) - lo.at(start)
-                val endW = up.at(end) - lo.at(end)
-                if (startW < atr * 1.5 || endW <= 0.0) continue
+                if (span < 10) continue
+
+                val upper = fitLine(highs)
+                val lower = fitLine(lows)
+                val upperMean = highs.map { it.price }.average()
+                val lowerMean = lows.map { it.price }.average()
+                if (upperMean <= lowerMean) continue
+                val upperTolerance = max(atr * 1.10, upperMean * 0.010)
+                val lowerTolerance = max(atr * 1.10, lowerMean * 0.010)
+                val upperResiduals = highs.count { abs(it.price - upper.at(it.index)) <= upperTolerance }
+                val lowerResiduals = lows.count { abs(it.price - lower.at(it.index)) <= lowerTolerance }
+                if (upperResiduals < highs.size - 1 || lowerResiduals < lows.size - 1) continue
+
+                // A horizontal boundary is represented by its actual tested
+                // price zone, not a regression line tilted by tiny wick noise.
+                val upperFlat = highs.maxOf { it.price } - highs.minOf { it.price } <=
+                    max(atr * 1.25, upperMean * 0.012)
+                val lowerFlat = lows.maxOf { it.price } - lows.minOf { it.price } <=
+                    max(atr * 1.25, lowerMean * 0.012)
+                val upperMove = upper.slope * span
+                val lowerMove = lower.slope * span
+                val upperAtStart = if (upperFlat) highs.maxOf { it.price } else upper.at(start)
+                val lowerAtStart = if (lowerFlat) lows.minOf { it.price } else lower.at(start)
+                val upperAtEnd = if (upperFlat) highs.maxOf { it.price } else upper.at(end)
+                val lowerAtEnd = if (lowerFlat) lows.minOf { it.price } else lower.at(end)
+                val startWidth = upperAtStart - lowerAtStart
+                val endWidth = upperAtEnd - lowerAtEnd
+                if (startWidth <= atr || endWidth <= atr * 0.25 ||
+                    upperAtStart <= lowerAtStart || upperAtEnd <= lowerAtEnd) continue
+
+                val higherLows = lows.zipWithNext().count { (a, b) ->
+                    b.price > a.price + max(atr * 0.08, lowerMean * 0.0005)
+                }
+                val lowerHighs = highs.zipWithNext().count { (a, b) ->
+                    b.price < a.price - max(atr * 0.08, upperMean * 0.0005)
+                }
+                val converging = endWidth < startWidth * 0.90
+
                 val type = when {
-                    upFlat && loFlat -> PatternType.RECTANGLE
-                    upFlat && loMove > atr * 0.8 -> PatternType.ASCENDING_TRIANGLE
-                    loFlat && upMove < -atr * 0.8 -> PatternType.DESCENDING_TRIANGLE
-                    up.slope < 0 && lo.slope > 0 && endW < startW * 0.82 -> PatternType.SYMMETRICAL_TRIANGLE
+                    upperFlat && lowerMove > atr * 0.35 && higherLows >= 2 ->
+                        PatternType.ASCENDING_TRIANGLE
+                    lowerFlat && upperMove < -atr * 0.35 && lowerHighs >= 2 ->
+                        PatternType.DESCENDING_TRIANGLE
+                    !upperFlat && !lowerFlat && upper.slope < 0.0 && lower.slope > 0.0 && converging ->
+                        PatternType.SYMMETRICAL_TRIANGLE
+                    upperFlat && lowerFlat -> PatternType.RECTANGLE
                     else -> continue
                 }
-                val dir = when (type) {
+                val direction = when (type) {
                     PatternType.ASCENDING_TRIANGLE -> Direction.BULLISH
                     PatternType.DESCENDING_TRIANGLE -> Direction.BEARISH
                     else -> Direction.NEUTRAL
                 }
-                val neck = when (dir) {
-                    Direction.BULLISH -> up.at(end)
-                    Direction.BEARISH -> lo.at(end)
+                val upperSlope = if (upperFlat) 0.0 else upper.slope
+                val lowerSlope = if (lowerFlat) 0.0 else lower.slope
+                val neckline = when (direction) {
+                    Direction.BULLISH -> upperAtEnd
+                    Direction.BEARISH -> lowerAtEnd
                     Direction.NEUTRAL -> null
                 }
-                found += Candidate(type, dir, start, end, up.at(end), lo.at(end), neck, w, up.slope, lo.slope)
+                candidates += Candidate(
+                    type, direction, start, end, upperAtEnd, lowerAtEnd, neckline,
+                    points, upperSlope, lowerSlope
+                )
             }
         }
-        found.groupBy { it.type }.values.forEach { group ->
-            // Keep the fullest valid alternating structure. Selecting only the
-            // latest short window can discard earlier ceiling/support tests and
-            // turn a six-pivot triangle into an incomplete fragment.
+        candidates.groupBy { it.type }.values.forEach { group ->
             out += group.maxWith(compareBy<Candidate> { it.swings.size }.thenBy { it.end })
         }
+    }
+
+    /** Local extrema for range fitting, without the general ZigZag amplitude gate. */
+    internal fun confirmedRangePivots(bars: List<Candle>, side: Int): List<SwingPoint> {
+        if (side < 2 || bars.size < side * 2 + 5) return emptyList()
+        return (side until bars.size - side).mapNotNull { i ->
+            val bar = bars[i]
+            val isHigh = (1..side).all { offset ->
+                bar.high > bars[i - offset].high && bar.high >= bars[i + offset].high
+            }
+            val isLow = (1..side).all { offset ->
+                bar.low < bars[i - offset].low && bar.low <= bars[i + offset].low
+            }
+            if (isHigh.xor(isLow)) SwingPoint(i, if (isHigh) bar.high else bar.low, isHigh, i + side)
+            else null
+        }
+    }
+
+    private fun collapseConsecutivePivots(points: List<SwingPoint>): List<SwingPoint> {
+        val result = mutableListOf<SwingPoint>()
+        points.sortedBy { it.index }.forEach { point ->
+            val previous = result.lastOrNull()
+            if (previous == null || previous.isHigh != point.isHigh) {
+                result += point
+            } else {
+                val moreExtreme = if (point.isHigh) point.price > previous.price else point.price < previous.price
+                if (moreExtreme) result[result.lastIndex] = point
+            }
+        }
+        return result
     }
 
     /**
