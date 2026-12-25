@@ -439,7 +439,10 @@ internal object ChartPatternEngine {
             }
         }
         found.groupBy { it.type }.values.forEach { group ->
-            out += group.maxWith(compareBy<Candidate> { it.end }.thenBy { it.swings.size })
+            // Keep the fullest valid alternating structure. Selecting only the
+            // latest short window can discard earlier ceiling/support tests and
+            // turn a six-pivot triangle into an incomplete fragment.
+            out += group.maxWith(compareBy<Candidate> { it.swings.size }.thenBy { it.end })
         }
     }
 
