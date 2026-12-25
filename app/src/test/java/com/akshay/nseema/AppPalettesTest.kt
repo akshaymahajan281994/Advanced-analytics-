@@ -10,9 +10,9 @@ class AppPalettesTest {
         assertEquals(18, AppPalettes.all.size)
         assertEquals(18, AppPalettes.all.map { it.name }.distinct().size)
     }
-    @Test fun ivoryForestIsTheDefaultPalette() {
-        assertEquals("Ivory Forest", AppPalettes.default.name)
-        assertNotNull(AppPalettes.find("ivory forest"))
+    @Test fun slateInkBlueIsTheDefaultPalette() {
+        assertEquals("Slate & ink blue", AppPalettes.default.name)
+        assertNotNull(AppPalettes.find("slate & ink blue"))
     }
     @Test fun everyPaletteHasDistinctLightAndDarkSurfaces() {
         AppPalettes.all.forEach { palette ->
