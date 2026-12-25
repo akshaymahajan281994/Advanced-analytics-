@@ -12,14 +12,18 @@ class PatternMeasuredMoveTargetsTest {
         lower: Double = 100.0,
         neckline: Double? = 110.0,
         swings: List<ChartPatternEngine.SwingPoint> = emptyList(),
-        start: Int = 40
+        start: Int = 40,
+        status: ChartPatternEngine.Status = ChartPatternEngine.Status.READY_TO_BREAK_OUT,
+        upperSlope: Double = 0.0,
+        lowerSlope: Double = 0.0
     ) = ChartPatternEngine.Detection(
-        pattern = type, direction = direction, status = ChartPatternEngine.Status.READY_TO_BREAK_OUT,
+        pattern = type, direction = direction, status = status,
         startIndex = start, endIndex = 60, startTimestamp = 1L, detectedTimestamp = 60L,
         upperBoundary = upper, lowerBoundary = lower, neckline = neckline,
         latestClose = 109.0, atr = 2.0, upperDistancePct = 1.0, lowerDistancePct = 9.0,
         upperDistanceAtr = 0.5, lowerDistanceAtr = 4.5, proximityLabel = "Near",
-        volumeRatio = null, swingPoints = swings
+        volumeRatio = null, swingPoints = swings,
+        upperSlope = upperSlope, lowerSlope = lowerSlope
     )
 
     @Test fun doubleBottomProjectsTroughToNecklineAboveBreakout() {
@@ -94,10 +98,27 @@ class PatternMeasuredMoveTargetsTest {
         assertEquals(141.0, PatternMeasuredMoveTargets.calculate(d, candles, 110.0)!!, 0.0001)
     }
 
-    @Test fun neutralOrInvalidTriggerDoesNotProduceTarget() {
-        val neutral = detection(ChartPatternEngine.PatternType.RECTANGLE,
-            ChartPatternEngine.Direction.NEUTRAL)
-        assertNull(PatternMeasuredMoveTargets.calculate(neutral, emptyList(), 110.0))
+    @Test fun neutralRectangleProjectsDownwardTargetAfterConfirmedBreakdown() {
+        val rectangle = detection(
+            ChartPatternEngine.PatternType.RECTANGLE,
+            ChartPatternEngine.Direction.NEUTRAL,
+            status = ChartPatternEngine.Status.BREAKDOWN
+        )
+        assertEquals(90.0, PatternMeasuredMoveTargets.calculate(rectangle, emptyList(), 110.0)!!, 0.0001)
+    }
+
+    @Test fun neutralSymmetricalTriangleUsesWidestFormationHeightAndBreakoutDirection() {
+        val triangle = detection(
+            ChartPatternEngine.PatternType.SYMMETRICAL_TRIANGLE,
+            ChartPatternEngine.Direction.NEUTRAL,
+            status = ChartPatternEngine.Status.BREAKOUT,
+            upperSlope = -0.25,
+            lowerSlope = 0.25
+        )
+        assertEquals(150.0, PatternMeasuredMoveTargets.calculate(triangle, emptyList(), 120.0)!!, 0.0001)
+    }
+
+    @Test fun invalidTriggerDoesNotProduceTarget() {
         val bullish = detection(ChartPatternEngine.PatternType.RECTANGLE,
             ChartPatternEngine.Direction.BULLISH)
         assertNull(PatternMeasuredMoveTargets.calculate(bullish, emptyList(), Double.NaN))
