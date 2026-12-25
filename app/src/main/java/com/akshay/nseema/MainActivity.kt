@@ -3900,6 +3900,11 @@ private fun homeStockSearch(){
          confirmedBreak->"ACTIVE"
          else->"TENTATIVE"
         }
+        // Append every completed-candle lifecycle transition to durable history.
+        // This preserves wick attempts, close confirmation, failed recrosses,
+        // invalidation and target achievement across scans and app restarts.
+        recordPatternLifecycleHistory(scanUniverse,scanTimeframe,stock.symbol,d,
+         candleBatch.candles,measuredMoveTarget)
         setups.add(PatternTradeSetup(stock.symbol,patternName,direction,status,null,0.0,0.0,null,null,context,d.qualityScore,boundary,result.ltp,d.atr,
          if(d.direction==ChartPatternEngine.Direction.BULLISH)d.lowerBoundary else if(d.direction==ChartPatternEngine.Direction.BEARISH)d.upperBoundary else 0.0,if(confirmedBreak)status else null,
          measuredMoveTarget,confirmationVolume,if(confirmedBreak)averageConfirmationVolume else 0.0,confirmationRvol,targetLifecycleStatus,encodePatternGeometry(d,candleBatch.candles),confirmationIndex?.let{candleBatch.candles.getOrNull(it)?.timestamp}?:d.swingPoints.maxOfOrNull{p->candleBatch.candles.getOrNull(p.confirmedIndex)?.timestamp?:0L}?:0L))
