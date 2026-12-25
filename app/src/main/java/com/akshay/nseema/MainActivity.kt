@@ -3698,6 +3698,13 @@ private fun homeStockSearch(){
    if(token.isNullOrBlank()){toast("Connect Upstox first.");return@setOnClickListener}
    val scanUniverse=patternUniverse
    val scanTimeframe=patternTimeframe
+   // One-time v4 migration: discard old completion checkpoints so every
+   // constituent is rescanned with the current detector and geometry schema.
+   if(prefs.getInt("pattern_scan_cache_version",0)<4){
+    val migration=prefs.edit()
+    prefs.all.keys.filter{it.startsWith("pattern_completed_")}.forEach{migration.remove(it)}
+    migration.putInt("pattern_scan_cache_version",4).apply()
+   }
    val scanCheckpointKey="pattern_completed_"+scanUniverse+"_"+scanTimeframe.lowercase(Locale.US).replace(" ","_")
    val completedSymbols=mutableSetOf<String>().apply{addAll(prefs.getStringSet(scanCheckpointKey,emptySet())?:emptySet())}
    val resuming=completedSymbols.isNotEmpty()
@@ -3813,8 +3820,13 @@ private fun homeStockSearch(){
         // A target is achieved only by a traded high/low on or after the first
         // completed candle that confirmed this exact formation's trigger.
         val confirmationIndex=if(confirmedBreak) (d.endIndex+1 until candleBatch.candles.size).firstOrNull{index->
-         if(d.direction==ChartPatternEngine.Direction.BULLISH)candleBatch.candles[index].close>triggerLevel
-         else candleBatch.candles[index].close<triggerLevel
+         val slopedBoundary=when(d.direction){
+          ChartPatternEngine.Direction.BULLISH->d.upperBoundary+d.upperSlope*(index-d.endIndex)
+          ChartPatternEngine.Direction.BEARISH->d.lowerBoundary+d.lowerSlope*(index-d.endIndex)
+          ChartPatternEngine.Direction.NEUTRAL->triggerLevel
+         }
+         slopedBoundary>0.0&&if(d.direction==ChartPatternEngine.Direction.BULLISH)candleBatch.candles[index].close>slopedBoundary
+         else candleBatch.candles[index].close<slopedBoundary
         } else null
         val targetHit=if(measuredMoveTarget>0.0&&confirmationIndex!=null) PatternTargetLifecycle.firstHit(
          candleBatch.candles.map{bar->PatternTargetLifecycle.Bar(bar.timestamp,bar.high,bar.low)},
