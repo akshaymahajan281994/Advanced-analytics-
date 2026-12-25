@@ -513,6 +513,68 @@ private fun patternCacheKey(universe:String=patternUniverse,tf:String=patternTim
  }
  private fun countedPatternSetups(items:List<PatternTradeSetup>):List<PatternTradeSetup> =
   deduplicatePatternSetups(items).filter{PatternScanAdapter.isCountedSetupStatus(it.status)&&it.targetLifecycleStatus!="ACHIEVED"}
+ private fun patternEventLedgerKey(universe:String,tf:String,patternId:String):String{
+  val digest=java.security.MessageDigest.getInstance("SHA-256")
+   .digest(patternId.toByteArray(Charsets.UTF_8))
+   .joinToString(""){"%02x".format(it)}
+  return "pattern_event_ledger_"+universe+"_"+tf.lowercase(Locale.US).replace(" ","_")+"_"+digest
+ }
+ private fun loadPatternEventLedger(universe:String,tf:String,patternId:String):List<PatternEventLedger.Event>{
+  val raw=prefs.getString(patternEventLedgerKey(universe,tf,patternId),"[]")?: "[]"
+  return runCatching{
+   val array=org.json.JSONArray(raw)
+   (0 until array.length()).mapNotNull{i->
+    val item=array.optJSONObject(i)?:return@mapNotNull null
+    val type=runCatching{PatternEventLedger.EventType.valueOf(item.getString("type"))}.getOrNull()?:return@mapNotNull null
+    PatternEventLedger.Event(patternId,type,item.optLong("timestamp"),item.optDouble("close"),
+     item.optDouble("upper"),item.optDouble("lower"),item.optInt("detector_version",1))
+   }.filter{it.timestamp>0L&&it.close.isFinite()&&it.close>0.0}
+  }.getOrDefault(emptyList())
+ }
+ private fun savePatternEventLedger(universe:String,tf:String,patternId:String,events:List<PatternEventLedger.Event>){
+  val array=org.json.JSONArray()
+  events.forEach{event->array.put(JSONObject().put("type",event.type.name).put("timestamp",event.timestamp)
+   .put("close",event.close).put("upper",event.upperBoundary).put("lower",event.lowerBoundary)
+   .put("detector_version",event.detectorVersion))}
+  prefs.edit().putString(patternEventLedgerKey(universe,tf,patternId),array.toString()).apply()
+ }
+ private fun recordPatternLifecycleHistory(
+  universe:String,tf:String,symbol:String,detection:ChartPatternEngine.Detection,
+  candles:List<ChartPatternEngine.Candle>,targetPrice:Double
+ ):List<PatternEventLedger.Event>{
+  if(candles.isEmpty()||detection.endIndex !in candles.indices)return emptyList()
+  val patternId=listOf(symbol.uppercase(Locale.US),tf,detection.pattern.name,detection.direction.name,
+   detection.startTimestamp.toString()).joinToString("|")
+  var history=loadPatternEventLedger(universe,tf,patternId)
+  val from=if(history.isEmpty())detection.endIndex else candles.indexOfFirst{it.timestamp>history.last().timestamp}
+   .takeIf{it>=0}?:candles.size
+  for(index in from until candles.size){
+   val bar=candles[index]
+   val offset=index-detection.endIndex
+   val upper=detection.upperBoundary+detection.upperSlope*offset
+   val lower=detection.lowerBoundary+detection.lowerSlope*offset
+   if(!upper.isFinite()||!lower.isFinite()||upper<=lower||lower<=0.0)continue
+   val valid=when(detection.direction){
+    ChartPatternEngine.Direction.BULLISH->bar.close>=lower
+    ChartPatternEngine.Direction.BEARISH->bar.close<=upper
+    ChartPatternEngine.Direction.NEUTRAL->true
+   }
+   history=PatternEventLedger.append(history,PatternEventLedger.Snapshot(
+    patternId,ChartPatternEngine.DETECTOR_VERSION,bar.timestamp,bar.close,upper,lower,
+    bar.high,bar.low,valid,targetPrice.takeIf{it.isFinite()&&it>0.0}
+   ))
+  }
+  val latest=candles.last()
+  val hasTerminal=history.any{it.type in setOf(PatternEventLedger.EventType.CONFIRMED_BREAKOUT,
+   PatternEventLedger.EventType.CONFIRMED_BREAKDOWN,PatternEventLedger.EventType.FAILED_BREAKOUT,
+   PatternEventLedger.EventType.FAILED_BREAKDOWN,PatternEventLedger.EventType.TARGET_ACHIEVED,
+   PatternEventLedger.EventType.INVALIDATED)}
+  if(!hasTerminal&&candles.lastIndex-detection.endIndex>ChartPatternEngine.maxActiveSetupAgeBars(tf)){
+   history=PatternEventLedger.expire(history,latest.timestamp,latest.close)
+  }
+  savePatternEventLedger(universe,tf,patternId,history)
+  return history
+ }
  private fun savePatternResults(){savePatternResultsFor(patternUniverse,patternTimeframe,patternSetups,patternCandidates,patternStatus)}
  private fun savePatternResultsFor(universe:String,tf:String,setupsList:List<PatternTradeSetup>,candidateList:List<Pair<String,String>>,status:String){
   val setups=org.json.JSONArray()
