@@ -2655,23 +2655,26 @@ private fun homeStockSearch(){
      return name.equals(setup.pattern,true)&&direction.equals(setup.direction,true)
     }
     val isProvisional=setup.status=="DEVELOPING · PROVISIONAL"
-    val developing=if(isProvisional) PatternScanAdapter.detectDeveloping(
+    val developing=PatternScanAdapter.detectDeveloping(
      setup.symbol,patternTimeframe,completed,openRows,now,0.0
-    ).firstOrNull(::samePattern) else null
-    val confirmed=if(developing==null) PatternScanAdapter.detect(setup.symbol,patternTimeframe,completed,0.0).firstOrNull(::samePattern) else null
+    ).firstOrNull(::samePattern)
+    val confirmed=PatternScanAdapter.detect(setup.symbol,patternTimeframe,completed,0.0).firstOrNull(::samePattern)
     val lifecycleDetection=restorePatternGeometry(setup,completed.candles,patternTimeframe)?:confirmed?.detection
     if(lifecycleDetection!=null&&completed.candles.isNotEmpty()){
       recordPatternLifecycleHistory(patternUniverse,
       patternTimeframe,setup.symbol,lifecycleDetection,completed.candles,setup.tentativeTarget)
     }
     if(developing!=null) {
-     val d=developing.detection
+     val activeDetection=developing.detection
      val developingBatch=PatternScanAdapter.parseDevelopingRows(completed,openRows,patternTimeframe,now)
      developingBatch?.candles?.lastOrNull()?.let{activeBar->
-      val lifecycleGeometry=restorePatternGeometry(setup,developingBatch.candles,patternTimeframe)?:d
+      val lifecycleGeometry=restorePatternGeometry(setup,developingBatch.candles,patternTimeframe)?:activeDetection
       recordPatternDevelopingLifecycleSnapshot(patternUniverse,patternTimeframe,setup.symbol,lifecycleGeometry,
        activeBar,developingBatch.candles.lastIndex,setup.tentativeTarget)
      }
+    }
+    if(developing!=null && isProvisional) {
+     val d=developing.detection
      val boundary=when(d.direction){ChartPatternEngine.Direction.BULLISH->d.upperBoundary;ChartPatternEngine.Direction.BEARISH->d.lowerBoundary;else->if(d.upperDistanceAtr<=d.lowerDistanceAtr)d.upperBoundary else d.lowerBoundary}
      val invalidation=when(d.direction){ChartPatternEngine.Direction.BULLISH->d.lowerBoundary;ChartPatternEngine.Direction.BEARISH->d.upperBoundary;else->0.0}
      refreshed[key]=setup.copy(neckline=boundary,ltp=d.latestClose,atr=d.atr,invalidationLevel=invalidation,qualityScore=d.qualityScore,
