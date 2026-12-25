@@ -1113,7 +1113,7 @@ internal object ChartPatternEngine {
                 val lowerFlat=abs(c.lowerSlope)*span<=atr*0.8
                 val upperAtStart=up.at(c.start); val lowerAtStart=down.at(c.start)
                 val upperAtEnd=c.upper; val lowerAtEnd=c.lower
-                val geometryTolerance=max(atr*0.05,bars.last().close*0.0005)
+                val geometryTolerance=max(atr*0.25,bars.last().close*0.002)
                 if(highs.any{abs(it.price-up.at(it.index))>geometryTolerance} ||
                     lows.any{abs(it.price-down.at(it.index))>geometryTolerance}) return false
                 when(c.type) {
