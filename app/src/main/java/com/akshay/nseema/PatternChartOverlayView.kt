@@ -28,7 +28,8 @@ internal class PatternChartOverlayView(
     private val darkMode: Boolean,
     private val palette: PaletteColors,
     private var provisionalCandle: Boolean = false,
-    private val completedCandleStatus: ChartPatternEngine.Status? = null
+    private val completedCandleStatus: ChartPatternEngine.Status? = null,
+    private val lifecycleEvents: List<PatternEventLedger.Event> = emptyList()
 ) : View(context) {
     private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
     private val labelPaint = Paint(Paint.ANTI_ALIAS_FLAG)
@@ -102,8 +103,18 @@ internal class PatternChartOverlayView(
             String.format(Locale.US,"%.2f",atrDistance) + " ATR" +
             "\nCURRENT STATUS: " + lifecycleLabel + "\n" + completedLabel + "\n\n" +
             ChartPatternEngine.invalidationDescription(detection) +
+            "\n\nLIFECYCLE EVENT HISTORY" + lifecycleHistoryText() +
             "\n\nBreakout/breakdown is confirmed only by completed candles. Intrabar quote changes do not confirm a breakout."
     }
+    private fun lifecycleHistoryText(): String {
+        if (lifecycleEvents.isEmpty()) return "\\nNo persisted lifecycle events for this formation yet."
+        val formatter = SimpleDateFormat("dd MMM yyyy HH:mm", Locale.US)
+        return lifecycleEvents.takeLast(12).joinToString(separator = "", prefix = "") { event ->
+            "\\n" + formatter.format(Date(event.timestamp)) + " · " + event.type.name.replace('_', ' ') +
+                " · close " + String.format(Locale.US, "%.2f", event.close)
+        }
+    }
+
     private val scaleDetector = ScaleGestureDetector(context,
         object : ScaleGestureDetector.SimpleOnScaleGestureListener() {
             override fun onScale(detector: ScaleGestureDetector): Boolean {
