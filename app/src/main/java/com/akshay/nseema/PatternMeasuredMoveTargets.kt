@@ -23,13 +23,8 @@ internal object PatternMeasuredMoveTargets {
         triggerLevel: Double
     ): Double? = project(detection, candles, triggerLevel)?.price
 
-    fun project(
-        detection: ChartPatternEngine.Detection,
-        candles: List<ChartPatternEngine.Candle>,
-        triggerLevel: Double
-    ): Projection? {
-        if (!triggerLevel.isFinite() || triggerLevel <= 0.0) return null
-        val bullish = when (detection.direction) {
+    fun isBullishProjection(detection: ChartPatternEngine.Detection): Boolean =
+        when (detection.direction) {
             ChartPatternEngine.Direction.BULLISH -> true
             ChartPatternEngine.Direction.BEARISH -> false
             ChartPatternEngine.Direction.NEUTRAL -> when (detection.status) {
@@ -40,6 +35,14 @@ internal object PatternMeasuredMoveTargets {
                 else -> detection.upperDistanceAtr <= detection.lowerDistanceAtr
             }
         }
+
+    fun project(
+        detection: ChartPatternEngine.Detection,
+        candles: List<ChartPatternEngine.Candle>,
+        triggerLevel: Double
+    ): Projection? {
+        if (!triggerLevel.isFinite() || triggerLevel <= 0.0) return null
+        val bullish = isBullishProjection(detection)
         val upper = detection.upperBoundary
         val lower = detection.lowerBoundary
         val endHeight = (upper - lower).takeIf { it.isFinite() && it > 0.0 } ?: return null
