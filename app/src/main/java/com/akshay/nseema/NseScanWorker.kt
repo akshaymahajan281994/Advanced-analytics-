@@ -55,6 +55,28 @@ object TokenVault {
  * Keeps one NSE cash instrument per trading symbol. If the exchange master
  * contains both EQ and BE series, prefer EQ to prevent duplicate scans.
  */
+internal fun deduplicateNseIndexInstruments(all: JSONArray): JSONArray {
+    val allowed = setOf(
+        "NIFTY50", "NIFTYBANK", "NIFTYFINANCIALSERVICES", "NIFTYINDIAFPI150",
+        "NIFTYMIDCAPSELECT", "NIFTYMIDSELECT", "NIFTYNEXT50"
+    )
+    fun normalize(value: String): String = value.uppercase().filter { it.isLetterOrDigit() }
+    val byKey = linkedMapOf<String, JSONObject>()
+    for (i in 0 until all.length()) {
+        val item = all.optJSONObject(i) ?: continue
+        if (item.optString("segment") != "NSE_INDEX" || item.optString("instrument_type") != "INDEX") continue
+        val key = item.optString("instrument_key").trim()
+        if (key.isBlank()) continue
+        val candidates = listOf(
+            item.optString("trading_symbol"), item.optString("short_name"),
+            item.optString("name"), key.substringAfter("|", "")
+        ).map(::normalize)
+        if (candidates.none { it in allowed }) continue
+        byKey[key] = item
+    }
+    return JSONArray().apply { byKey.values.forEach { put(it) } }
+}
+
 internal fun deduplicateNseEquityInstruments(all: JSONArray, wanted: Set<String>?): JSONArray {
     val bySymbol = linkedMapOf<String, JSONObject>()
     val wantedSymbols = wanted?.map { it.trim().uppercase() }?.toSet()
@@ -93,7 +115,7 @@ class NseScanWorker(context: Context, params: WorkerParameters) : Worker(context
         val forceRefresh = inputData.getBoolean("force_refresh", false)
         val dailyQueue = if (dailyRefresh) JSONArray(prefs.getString("daily_refresh_queue", "[]") ?: "[]") else JSONArray()
         if (dailyRefresh && dailyQueue.length() == 0) {
-            val universes = listOf("NIFTY50","NIFTY_NEXT50","NIFTY100","NIFTY200","NIFTY500","SECTOR_BANK","MIDCAP50","MIDCAP100","OTHER_MIDCAP","SMALLCAP50","SMALLCAP100","OTHER_SMALLCAP","MIDSMALL400","MID_SELECT","LARGEMID250","MICROCAP250","SECTOR_AUTO","SECTOR_IT","SECTOR_PSUBANK","SECTOR_PRIVATEBANK","SECTOR_FINSERVICE","SECTOR_FINSERV2550","SECTOR_PHARMA","SECTOR_FMCG","SECTOR_METAL","SECTOR_REALTY","SECTOR_MEDIA","SECTOR_ENERGY","SECTOR_INFRA","SECTOR_COMMODITIES","SECTOR_CONSUMPTION","SECTOR_PSE","SECTOR_SERVICES","SECTOR_CONSDURABLES","SECTOR_HEALTHCARE","SECTOR_OILGAS","THEME_MANUFACTURING","THEME_DEFENCE","THEME_MNC","THEME_ALPHALOWVOL","THEME_MOMENTUM","THEME_MULTICAP","THEME_M150QUALITY","THEME_CPSE","THEME_DIGITAL","ALL")
+            val universes = listOf("NIFTY50","NIFTY_NEXT50","NIFTY100","NIFTY200","NIFTY500","SECTOR_BANK","MIDCAP50","MIDCAP100","OTHER_MIDCAP","SMALLCAP50","SMALLCAP100","OTHER_SMALLCAP","MIDSMALL400","MID_SELECT","LARGEMID250","MICROCAP250","SECTOR_AUTO","SECTOR_IT","SECTOR_PSUBANK","SECTOR_PRIVATEBANK","SECTOR_FINSERVICE","SECTOR_FINSERV2550","SECTOR_PHARMA","SECTOR_FMCG","SECTOR_METAL","SECTOR_REALTY","SECTOR_MEDIA","SECTOR_ENERGY","SECTOR_INFRA","SECTOR_COMMODITIES","SECTOR_CONSUMPTION","SECTOR_PSE","SECTOR_SERVICES","SECTOR_CONSDURABLES","SECTOR_HEALTHCARE","SECTOR_OILGAS","THEME_MANUFACTURING","THEME_DEFENCE","THEME_MNC","THEME_ALPHALOWVOL","THEME_MOMENTUM","THEME_MULTICAP","THEME_M150QUALITY","THEME_CPSE","THEME_DIGITAL","ALL","FNO_INDICES")
             val units = listOf("days", "weeks", "months")
             universes.forEach { u -> units.forEach { un ->
                 if (prefs.getLong(scanKey("scan_completed_at", un, u), 0L) > 0L) dailyQueue.put(JSONObject().put("universe", u).put("unit", un))
@@ -451,7 +473,7 @@ class NseScanWorker(context: Context, params: WorkerParameters) : Worker(context
  "THEME_MNC" -> "Nifty MNC"; "THEME_ALPHALOWVOL" -> "Nifty Alpha Low Volatility 30"
  "THEME_MOMENTUM" -> "Nifty 200 Momentum 30"; "THEME_MULTICAP" -> "Nifty 500 Multicap 50:25:25"
  "THEME_M150QUALITY" -> "Nifty M150 Quality 50"; "THEME_CPSE" -> "Nifty CPSE"; "THEME_DIGITAL" -> "Nifty India Digital"
- "ALL" -> "All NSE equities"; "FNO_STOCKS" -> "F&O Stocks"
+ "ALL" -> "All NSE equities"; "FNO_STOCKS" -> "F&O Stocks"; "FNO_INDICES" -> "F&O Indices"
  else -> "Nifty 50"
 }
 private fun cachedText(fileName: String, url: String, maxAgeMs: Long): String {
@@ -474,7 +496,7 @@ private fun cachedText(fileName: String, url: String, maxAgeMs: Long): String {
         val raw = cachedText("nse_instruments.json.gz", "https://assets.upstox.com/market-quote/instruments/exchange/NSE.json.gz", 24L * 60L * 60L * 1000L)
         val all = JSONArray(raw)
         val eq = JSONArray()
-        val wanted: Set<String>? = if (universe == "ALL") null else if (universe == "FNO_STOCKS") {
+        val wanted: Set<String>? = if (universe == "ALL" || universe == "FNO_INDICES") null else if (universe == "FNO_STOCKS") {
             val fnoUnderlyings = (0 until all.length()).mapNotNull { i ->
                 val item = all.optJSONObject(i) ?: return@mapNotNull null
                 if (item.optString("segment") != "NSE_FO") return@mapNotNull null
@@ -516,8 +538,9 @@ private fun cachedText(fileName: String, url: String, maxAgeMs: Long): String {
  if (symbolColumn < 0) throw IllegalStateException("Symbol column missing in " + universeLabel(universe) + " list")
  lines.drop(1).mapNotNull { line -> line.split(",").getOrNull(symbolColumn)?.trim()?.trim('"')?.uppercase() }.filter { it.isNotBlank() }.toSet()
 }
- val unique = deduplicateNseEquityInstruments(all, wanted)
-        if (unique.length() == 0) throw IllegalStateException("No instruments matched " + universeLabel(universe) + ". Check constituent list connectivity.")
+ val unique = if (universe == "FNO_INDICES") deduplicateNseIndexInstruments(all)
+            else deduplicateNseEquityInstruments(all, wanted)
+        if (unique.length() == 0) throw IllegalStateException("No instruments matched " + universeLabel(universe) + ". Check the current Upstox instrument master and connectivity.")
         return unique
     }
     private fun sendAlert(symbol: String, type: String, tf: String) {
