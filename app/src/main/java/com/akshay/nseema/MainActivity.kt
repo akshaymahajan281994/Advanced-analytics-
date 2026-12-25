@@ -4607,7 +4607,7 @@ private fun fetch(tok:String,key:String):Stock{
   heading("Appearance")
   val current=prefs.getString("palette",AppPalettes.default.name)?:AppPalettes.default.name
   val paletteNames=AppPalettes.all.map{it.name}
-  card("Slate & ink blue · Default","A deep slate canvas with cool ink-blue accents. Select any palette below; your choice is saved on this device.")
+  card("Slate & ink blue · Default")
   settingsRow("Colour Theme",current){
    themedDialog().setTitle("Choose colour palette")
     .setSingleChoiceItems(paletteNames.toTypedArray(),paletteNames.indexOf(current).coerceAtLeast(0)){d,w->
