@@ -496,7 +496,7 @@ class MainActivity:Activity(){
   row.addView(txt(label,12f,ink(),true),LinearLayout.LayoutParams(0,-2,1f));row.addView(txt(value,11f,muted(),false));row.addView(txt("›",20f,muted(),true).apply{setPadding(dp(8),0,dp(2),0)})
   content.addView(row,LinearLayout.LayoutParams(-1,-2).apply{bottomMargin=dp(5)})
  }
-private fun patternCacheKey(universe:String=patternUniverse,tf:String=patternTimeframe)="pattern_results_v3_"+universe+"_"+tf.lowercase(Locale.US).replace(" ","_")
+private fun patternCacheKey(universe:String=patternUniverse,tf:String=patternTimeframe)="pattern_results_v4_"+universe+"_"+tf.lowercase(Locale.US).replace(" ","_")
  private fun deduplicatePatternSetups(items:List<PatternTradeSetup>):List<PatternTradeSetup>{
   // Collapse only identical structural detections; same-name formations at
   // different neckline/invalidation levels are separate opportunities.
@@ -508,14 +508,14 @@ private fun patternCacheKey(universe:String=patternUniverse,tf:String=patternTim
   }.values.mapNotNull{group->
    group.maxWithOrNull(compareBy<PatternTradeSetup>{it.qualityScore}
     .thenBy{when(it.status){"Breakout","Breakdown","Negated"->3;"Ready to Break Out","Ready to Break Down"->2;else->1}})
-  }.sortedWith(compareBy<PatternTradeSetup>{when(it.status){"Ready to Break Out","Ready to Break Down"->0;"Breakout","Breakdown"->1;else->2}}.thenBy{it.symbol}.thenBy{it.pattern}.thenBy{it.neckline})
+  }.sortedWith(compareByDescending<PatternTradeSetup>{it.signalTimestamp}.thenByDescending{it.qualityScore})
  }
  private fun countedPatternSetups(items:List<PatternTradeSetup>):List<PatternTradeSetup> =
   deduplicatePatternSetups(items).filter{PatternScanAdapter.isCountedSetupStatus(it.status)&&it.targetLifecycleStatus!="ACHIEVED"}
  private fun savePatternResults(){savePatternResultsFor(patternUniverse,patternTimeframe,patternSetups,patternCandidates,patternStatus)}
  private fun savePatternResultsFor(universe:String,tf:String,setupsList:List<PatternTradeSetup>,candidateList:List<Pair<String,String>>,status:String){
   val setups=org.json.JSONArray()
-  deduplicatePatternSetups(setupsList).forEach{p->setups.put(JSONObject().put("symbol",p.symbol).put("pattern",p.pattern).put("direction",p.direction).put("status",p.status).put("entry",p.entry?:JSONObject.NULL).put("stop",p.stop).put("target",p.target).put("upside_pct",p.upsidePct?:JSONObject.NULL).put("risk_reward",p.riskReward?:JSONObject.NULL).put("note",p.note).put("quality_score",p.qualityScore).put("neckline",p.neckline).put("ltp",p.ltp?:JSONObject.NULL).put("atr",p.atr).put("invalidation_level",p.invalidationLevel).put("candle_confirmed_status",p.candleConfirmedStatus?:JSONObject.NULL).put("tentative_target",p.tentativeTarget).put("confirmation_volume",p.confirmationVolume).put("confirmation_average_volume_20",p.confirmationAverageVolume20).put("confirmation_relative_volume",p.confirmationRelativeVolume).put("target_lifecycle_status",p.targetLifecycleStatus).put("saved_geometry",p.savedGeometry))}
+  deduplicatePatternSetups(setupsList).forEach{p->setups.put(JSONObject().put("symbol",p.symbol).put("pattern",p.pattern).put("direction",p.direction).put("status",p.status).put("entry",p.entry?:JSONObject.NULL).put("stop",p.stop).put("target",p.target).put("upside_pct",p.upsidePct?:JSONObject.NULL).put("risk_reward",p.riskReward?:JSONObject.NULL).put("note",p.note).put("quality_score",p.qualityScore).put("neckline",p.neckline).put("ltp",p.ltp?:JSONObject.NULL).put("atr",p.atr).put("invalidation_level",p.invalidationLevel).put("candle_confirmed_status",p.candleConfirmedStatus?:JSONObject.NULL).put("tentative_target",p.tentativeTarget).put("confirmation_volume",p.confirmationVolume).put("confirmation_average_volume_20",p.confirmationAverageVolume20).put("confirmation_relative_volume",p.confirmationRelativeVolume).put("target_lifecycle_status",p.targetLifecycleStatus).put("saved_geometry",p.savedGeometry).put("signal_timestamp",p.signalTimestamp))}
   val candidates=org.json.JSONArray()
   candidateList.forEach{item->candidates.put(org.json.JSONArray().put(item.first).put(item.second))}
   patternDataUpdatedAt=System.currentTimeMillis()
@@ -539,7 +539,7 @@ private fun patternCacheKey(universe:String=patternUniverse,tf:String=patternTim
     PatternTradeSetup(o.optString("symbol"),o.optString("pattern"),migratedDirection,migratedStatus,
      if(o.isNull("entry"))null else o.optDouble("entry"),o.optDouble("stop"),o.optDouble("target"),
      if(o.isNull("upside_pct"))null else o.optDouble("upside_pct"),
-     if(o.isNull("risk_reward"))null else o.optDouble("risk_reward"),o.optString("note"),o.optInt("quality_score",0),o.optDouble("neckline",0.0),if(o.isNull("ltp"))null else o.optDouble("ltp"),o.optDouble("atr",0.0),o.optDouble("invalidation_level",0.0),o.optString("candle_confirmed_status").takeIf{it=="Breakout"||it=="Breakdown"}?:savedStatus.takeIf{it=="Breakout"||it=="Breakdown"},o.optDouble("tentative_target",0.0),o.optDouble("confirmation_volume",0.0),o.optDouble("confirmation_average_volume_20",0.0),o.optDouble("confirmation_relative_volume",0.0),o.optString("target_lifecycle_status").takeIf{it in setOf("ACHIEVED","ACTIVE","TENTATIVE")}?:if(savedStatus=="Breakout"||savedStatus=="Breakdown")"ACTIVE" else "TENTATIVE",o.optString("saved_geometry",""))
+     if(o.isNull("risk_reward"))null else o.optDouble("risk_reward"),o.optString("note"),o.optInt("quality_score",0),o.optDouble("neckline",0.0),if(o.isNull("ltp"))null else o.optDouble("ltp"),o.optDouble("atr",0.0),o.optDouble("invalidation_level",0.0),o.optString("candle_confirmed_status").takeIf{it=="Breakout"||it=="Breakdown"}?:savedStatus.takeIf{it=="Breakout"||it=="Breakdown"},o.optDouble("tentative_target",0.0),o.optDouble("confirmation_volume",0.0),o.optDouble("confirmation_average_volume_20",0.0),o.optDouble("confirmation_relative_volume",0.0),o.optString("target_lifecycle_status").takeIf{it in setOf("ACHIEVED","ACTIVE","TENTATIVE")}?:if(savedStatus=="Breakout"||savedStatus=="Breakdown")"ACTIVE" else "TENTATIVE",o.optString("saved_geometry",""),o.optLong("signal_timestamp",0L))
    })
    val candidates=saved.optJSONArray("candidates")?:org.json.JSONArray()
    patternCandidates=(0 until candidates.length()).mapNotNull{i->candidates.optJSONArray(i)?.let{it.optString(0) to it.optString(1)}}
@@ -1328,7 +1328,7 @@ private fun homeStockSearch(){
   val filterOptions=listOf(
    "Bullish signal","Bearish signal","Mixed signal",
    "Bullish trend bias","Bearish trend bias",
-   "High relative volume (≥1.5x)","Confirmed breakout","Confirmed breakdown",
+   "High relative volume (≥1.5x)","Confirmed breakout (20-candle)","Confirmed breakdown (20-candle)",
    "Golden Cross","Death Cross",
    "Price above EMA 20","Price below EMA 20",
    "Price above EMA 50","Price below EMA 50",
@@ -2166,7 +2166,7 @@ private fun homeStockSearch(){
   content.addView(btn("Run 5-year EMA backtest"){runHistoricalBacktest(s)}.apply{layoutParams=LinearLayout.LayoutParams(-1,dp(42)).also{it.topMargin=dp(2);it.bottomMargin=dp(14)}})
   // Saved-stock watchlist removed; market scanning feeds the main tabs.
  }
- private data class PatternTradeSetup(val symbol:String,val pattern:String,val direction:String,val status:String,val entry:Double?,val stop:Double,val target:Double,val upsidePct:Double?,val riskReward:Double?,val note:String,val qualityScore:Int=0,val neckline:Double=0.0,val ltp:Double?=null,val atr:Double=0.0,val invalidationLevel:Double=0.0,val candleConfirmedStatus:String?=null,val tentativeTarget:Double=0.0,val confirmationVolume:Double=0.0,val confirmationAverageVolume20:Double=0.0,val confirmationRelativeVolume:Double=0.0,val targetLifecycleStatus:String="TENTATIVE",val savedGeometry:String="")
+ private data class PatternTradeSetup(val symbol:String,val pattern:String,val direction:String,val status:String,val entry:Double?,val stop:Double,val target:Double,val upsidePct:Double?,val riskReward:Double?,val note:String,val qualityScore:Int=0,val neckline:Double=0.0,val ltp:Double?=null,val atr:Double=0.0,val invalidationLevel:Double=0.0,val candleConfirmedStatus:String?=null,val tentativeTarget:Double=0.0,val confirmationVolume:Double=0.0,val confirmationAverageVolume20:Double=0.0,val confirmationRelativeVolume:Double=0.0,val targetLifecycleStatus:String="TENTATIVE",val savedGeometry:String="",val signalTimestamp:Long=0L)
  private data class AtrSwingPoint(val index:Int,val price:Double,val isHigh:Boolean,val atr:Double)
  private fun atrBasedPatternSwings(rows:List<org.json.JSONArray>,lookback:Int=80):List<AtrSwingPoint>{
   data class Bar(val high:Double,val low:Double,val close:Double)
@@ -3496,20 +3496,20 @@ private fun homeStockSearch(){
   val points=org.json.JSONArray()
   d.swingPoints.forEach{p->val candle=candles.getOrNull(p.index)?:return@forEach
    points.put(JSONObject().put("timestamp",candle.timestamp).put("price",p.price).put("high",p.isHigh).put("confirmed_timestamp",candles.getOrNull(p.confirmedIndex)?.timestamp?:candle.timestamp))}
-  return JSONObject().put("pattern",d.pattern.name).put("direction",d.direction.name).put("status",d.status.name).put("start_timestamp",d.startTimestamp).put("detected_timestamp",d.detectedTimestamp).put("upper",d.upperBoundary).put("lower",d.lowerBoundary).put("neckline",d.neckline?:JSONObject.NULL).put("atr",d.atr).put("points",points).toString()
+  return JSONObject().put("pattern",d.pattern.name).put("direction",d.direction.name).put("status",d.status.name).put("start_timestamp",d.startTimestamp).put("detected_timestamp",d.detectedTimestamp).put("end_timestamp",d.endTimestamp.takeIf{it>0L}?:d.detectedTimestamp).put("upper",d.upperBoundary).put("lower",d.lowerBoundary).put("upper_slope",d.upperSlope).put("lower_slope",d.lowerSlope).put("neckline",d.neckline?:JSONObject.NULL).put("atr",d.atr).put("points",points).toString()
  }
  private fun restorePatternGeometry(setup:PatternTradeSetup,candles:List<ChartPatternEngine.Candle>,tf:String):ChartPatternEngine.Detection?{
   if(setup.savedGeometry.isBlank()||candles.size<2)return null
   return runCatching{
-   val g=JSONObject(setup.savedGeometry);val startTs=g.optLong("start_timestamp",0L);val endTs=g.optLong("detected_timestamp",0L)
+   val g=JSONObject(setup.savedGeometry);val startTs=g.optLong("start_timestamp",0L);val endTs=g.optLong("end_timestamp",g.optLong("detected_timestamp",0L))
    fun idx(ts:Long)=candles.indices.minByOrNull{kotlin.math.abs(candles[it].timestamp-ts)}?:0
    val a=g.optJSONArray("points")?:org.json.JSONArray()
    val points=(0 until a.length()).mapNotNull{i->val p=a.optJSONObject(i)?:return@mapNotNull null;val ts=p.optLong("timestamp",0L);val price=p.optDouble("price",0.0);if(ts<=0||price<=0)return@mapNotNull null;ChartPatternEngine.SwingPoint(idx(ts),price,p.optBoolean("high"),idx(p.optLong("confirmed_timestamp",ts)))}
    if(points.size<2)return@runCatching null
    val type=ChartPatternEngine.PatternType.valueOf(g.getString("pattern"));val direction=ChartPatternEngine.Direction.valueOf(g.getString("direction"))
-   val status=when(setup.status){"Breakout"->ChartPatternEngine.Status.BREAKOUT;"Breakdown"->ChartPatternEngine.Status.BREAKDOWN;"Ready to Break Out"->ChartPatternEngine.Status.READY_TO_BREAK_OUT;"Ready to Break Down"->ChartPatternEngine.Status.READY_TO_BREAK_DOWN;else->runCatching{ChartPatternEngine.Status.valueOf(g.optString("status"))}.getOrDefault(ChartPatternEngine.Status.DETECTED)}
+   val status=when(setup.status){"Breakout"->ChartPatternEngine.Status.BREAKOUT;"Breakdown"->ChartPatternEngine.Status.BREAKDOWN;"Negated"->if(direction==ChartPatternEngine.Direction.BULLISH)ChartPatternEngine.Status.FAILED_BREAKOUT else ChartPatternEngine.Status.FAILED_BREAKDOWN;"Ready to Break Out"->ChartPatternEngine.Status.READY_TO_BREAK_OUT;"Ready to Break Down"->ChartPatternEngine.Status.READY_TO_BREAK_DOWN;else->runCatching{ChartPatternEngine.Status.valueOf(g.optString("status"))}.getOrDefault(ChartPatternEngine.Status.DETECTED)}
    val upper=g.optDouble("upper",0.0);val lower=g.optDouble("lower",0.0);val last=candles.last()
-   ChartPatternEngine.Detection(type,direction,status,idx(startTs),idx(endTs),startTs,endTs,upper,lower,if(g.isNull("neckline"))null else g.optDouble("neckline"),last.close,g.optDouble("atr",setup.atr),if(last.close>0)(upper-last.close)/last.close*100 else 0.0,if(last.close>0)(last.close-lower)/last.close*100 else 0.0,if(setup.atr>0)(upper-last.close)/setup.atr else 0.0,if(setup.atr>0)(last.close-lower)/setup.atr else 0.0,"Saved scan-time formation",null,points,qualityScore=setup.qualityScore,timeframe=tf)
+   ChartPatternEngine.Detection(type,direction,status,idx(startTs),idx(endTs),startTs,endTs,upper,lower,if(g.isNull("neckline"))null else g.optDouble("neckline"),last.close,g.optDouble("atr",setup.atr),if(last.close>0)(upper-last.close)/last.close*100 else 0.0,if(last.close>0)(last.close-lower)/last.close*100 else 0.0,if(setup.atr>0)(upper-last.close)/setup.atr else 0.0,if(setup.atr>0)(last.close-lower)/setup.atr else 0.0,"Saved scan-time formation",null,points,qualityScore=setup.qualityScore,timeframe=tf,upperSlope=g.optDouble("upper_slope",0.0),lowerSlope=g.optDouble("lower_slope",0.0),endTimestamp=endTs)
   }.getOrNull()
  }
  private fun openPatternChart(symbol:String,pattern:String,selectedSetup:PatternTradeSetup?=null){
@@ -3592,15 +3592,15 @@ private fun homeStockSearch(){
     // merely because its unfinished geometry no longer qualifies as a pattern.
     val showProvisional=liveBatch!=null
     val displayBatch=liveBatch?:provisionalBatch?:batch
-    val detection=provisionalDetection?:confirmedDetection
-     ?:selectedSetup?.let{restorePatternGeometry(it,displayBatch.candles,tf)}?:throw IllegalStateException("Saved formation geometry is unavailable for this older scan. Run a fresh scan once to save chart geometry.")
+    val savedDetection=selectedSetup?.let{restorePatternGeometry(it,displayBatch.candles,tf)}
+    val detection=savedDetection?:provisionalDetection?:confirmedDetection?:throw IllegalStateException("Saved formation geometry is unavailable for this older scan. Run a fresh scan once to save chart geometry.")
     runOnUiThread{
      if(isFinishing)return@runOnUiThread
      val chart=PatternChartOverlayView(
       this,displayBatch.candles,detection,dark,
       palette=paletteColors(),
       provisionalCandle=showProvisional,
-      completedCandleStatus=confirmedDetection?.status
+      completedCandleStatus=savedDetection?.status?:confirmedDetection?.status
      ).apply{
       setBackgroundColor(paletteColors().card)
       contentDescription=if(showProvisional)"Live intrabar candle chart; completed-candle pattern status shown separately" else "Confirmed completed OHLC candles with pattern overlays"
