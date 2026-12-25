@@ -4264,7 +4264,7 @@ private fun homeStockSearch(){
   ageBox.addView(agePresets)
   val ageLp=LinearLayout.LayoutParams(-1,-2);ageLp.bottomMargin=dp(9);content.addView(ageBox,ageLp)
   val qualityFilteredSetups=patternSetups.filter{it.qualityScore in qualityMin..qualityMax}
-  val qualityAndAgeFilteredSetups=if(ageLimit==0)qualityFilteredSetups else qualityAndAgeFilteredSetups.filter{setup->patternSignalAgeCandles(setup,patternTimeframe)?.let{it<=ageLimit}?:false}
+  val qualityAndAgeFilteredSetups=if(ageLimit==0)qualityFilteredSetups else qualityFilteredSetups.filter{setup->patternSignalAgeCandles(setup,patternTimeframe)?.let{it<=ageLimit}?:false}
   val signalTabs=LinearLayout(this).apply{orientation=0;gravity=Gravity.CENTER_VERTICAL}
   val signalLabels=listOf("Confirmed\nBreakouts","Ready to\nBreak Out","Confirmed\nBreakdowns","Ready to\nBreak Down")
   val signalKeys=listOf("Breakout","Ready to Break Out","Breakdown","Ready to Break Down")
