@@ -56,6 +56,20 @@ class PatternEventLedgerTest {
             events.indexOfFirst { it.type == PatternEventLedger.EventType.TARGET_ACHIEVED })
     }
 
+    @Test fun repeatedDevelopingSnapshotCanCaptureLaterWickInSameCandle() {
+        var events = PatternEventLedger.append(emptyList(), snapshot(1, 100.0))
+        events = PatternEventLedger.append(events, PatternEventLedger.Snapshot(
+            "PAT-1", 1, 2, 103.0, 105.0, 95.0, 104.0, 99.0,
+            completedCandle = false
+        ))
+        events = PatternEventLedger.append(events, PatternEventLedger.Snapshot(
+            "PAT-1", 1, 2, 103.5, 105.0, 95.0, 106.0, 99.0,
+            completedCandle = false
+        ))
+        assertEquals(1, events.count { it.type == PatternEventLedger.EventType.INTRABAR_UPPER_CROSS })
+        assertTrue(events.none { it.type == PatternEventLedger.EventType.CONFIRMED_BREAKOUT })
+    }
+
     @Test fun staleOrDuplicateSnapshotsDoNotAppendEvents() {
         var events = PatternEventLedger.append(emptyList(), snapshot(1, 100.0))
         val original = events
