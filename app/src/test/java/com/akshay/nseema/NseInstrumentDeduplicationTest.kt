@@ -24,6 +24,23 @@ class NseInstrumentDeduplicationTest {
         assertEquals("NSE_EQ|ABC", result.getJSONObject(0).getString("instrument_key"))
     }
 
+    @Test fun excludesEtfUnitsButKeepsOrdinaryListedCompanies() {
+        val all = JSONArray()
+            .put(JSONObject().put("segment", "NSE_EQ").put("instrument_type", "EQ")
+                .put("trading_symbol", "NIFTYBEES").put("name", "Nippon India ETF Nifty 50 BeES")
+                .put("instrument_key", "NSE_EQ|NIFTYBEES"))
+            .put(JSONObject().put("segment", "NSE_EQ").put("instrument_type", "EQ")
+                .put("trading_symbol", "GOLDBEES").put("name", "Gold BeES")
+                .put("instrument_key", "NSE_EQ|GOLDBEES"))
+            .put(JSONObject().put("segment", "NSE_EQ").put("instrument_type", "EQ")
+                .put("trading_symbol", "ABC").put("name", "ABC Industries Limited")
+                .put("instrument_key", "NSE_EQ|ABC"))
+
+        val result = deduplicateNseEquityInstruments(all, null)
+        assertEquals(1, result.length())
+        assertEquals("ABC", result.getJSONObject(0).getString("trading_symbol"))
+    }
+
     @Test fun appliesConstituentFilterCaseInsensitively() {
         val all = JSONArray()
             .put(JSONObject().put("segment", "NSE_EQ").put("instrument_type", "EQ")
