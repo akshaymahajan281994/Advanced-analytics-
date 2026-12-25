@@ -37,6 +37,19 @@ class PatternEventLedgerTest {
         assertTrue(events.any { it.type == PatternEventLedger.EventType.FAILED_BREAKOUT })
     }
 
+    @Test fun developingReturnInsideCannotFailConfirmedBreakout() {
+        var events = PatternEventLedger.append(emptyList(), snapshot(1, 100.0))
+        events = PatternEventLedger.append(events, snapshot(2, 106.0))
+        events = PatternEventLedger.append(events, PatternEventLedger.Snapshot(
+            "PAT-1", 1, 3, 102.0, 105.0, 95.0, 104.0, 99.0,
+            completedCandle = false
+        ))
+        assertTrue(events.none { it.type == PatternEventLedger.EventType.RETURNED_INSIDE })
+        assertTrue(events.none { it.type == PatternEventLedger.EventType.FAILED_BREAKOUT })
+        events = PatternEventLedger.append(events, snapshot(4, 102.0))
+        assertTrue(events.any { it.type == PatternEventLedger.EventType.FAILED_BREAKOUT })
+    }
+
     @Test fun recordsTargetAchievementFromIntrabarRange() {
         var events = PatternEventLedger.append(emptyList(), snapshot(1, 100.0))
         events = PatternEventLedger.append(events, snapshot(2, 106.0))
