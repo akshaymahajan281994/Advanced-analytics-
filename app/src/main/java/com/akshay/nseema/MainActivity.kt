@@ -4182,13 +4182,13 @@ private fun homeStockSearch(){
   qualityHeader.addView(qualityValue)
   qualityBox.addView(qualityHeader)
   qualityBox.addView(txt("Filter patterns by their current quality score",9f,muted()).apply{setPadding(0,dp(3),0,dp(5))})
-  fun qualitySeek(initial:Int,onValue:(Int)->Unit):android.widget.SeekBar{
+  fun qualitySeek(initial:Int,onValue:(Int)->Unit,onDone:()->Unit):android.widget.SeekBar{
    return android.widget.SeekBar(this).apply{
     max=100;progress=initial
     setOnSeekBarChangeListener(object:android.widget.SeekBar.OnSeekBarChangeListener{
      override fun onProgressChanged(bar:android.widget.SeekBar?,value:Int,fromUser:Boolean){if(fromUser)onValue(value)}
      override fun onStartTrackingTouch(bar:android.widget.SeekBar?){}
-     override fun onStopTrackingTouch(bar:android.widget.SeekBar?){}
+     override fun onStopTrackingTouch(bar:android.widget.SeekBar?){onDone()}
     })
    }
   }
@@ -4200,13 +4200,13 @@ private fun homeStockSearch(){
   qualityBox.addView(qualitySeek(selectedQualityMin){v->
    selectedQualityMin=v.coerceAtMost(selectedQualityMax)
    qualityPrefs.edit().putInt("pattern_quality_min",selectedQualityMin).apply()
-   minLabel.text="Minimum · $selectedQualityMin";qualityValue.text="$selectedQualityMin–$selectedQualityMax";render("Patterns")
+   minLabel.text="Minimum · $selectedQualityMin";qualityValue.text="$selectedQualityMin–$selectedQualityMax"
   })
   qualityBox.addView(maxLabel)
   qualityBox.addView(qualitySeek(selectedQualityMax){v->
    selectedQualityMax=v.coerceAtLeast(selectedQualityMin)
    qualityPrefs.edit().putInt("pattern_quality_max",selectedQualityMax).apply()
-   maxLabel.text="Maximum · $selectedQualityMax";qualityValue.text="$selectedQualityMin–$selectedQualityMax";render("Patterns")
+   maxLabel.text="Maximum · $selectedQualityMax";qualityValue.text="$selectedQualityMin–$selectedQualityMax"
   })
   val qualityPresets=LinearLayout(this).apply{orientation=0;gravity=Gravity.CENTER_VERTICAL}
   listOf(Triple("All",0,100),Triple("Moderate+",55,100),Triple("Strong+",70,100),Triple("Very strong",85,100)).forEach{(label,low,high)->
