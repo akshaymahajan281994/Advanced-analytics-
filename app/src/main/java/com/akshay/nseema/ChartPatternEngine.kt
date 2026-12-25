@@ -1329,7 +1329,26 @@ internal object ChartPatternEngine {
         val bullish = direction == Direction.BULLISH
         val bearish = direction == Direction.BEARISH
         if (!bullish && !bearish) {
-            return classifyStatus(direction, close, upperBoundary, lowerBoundary, atr, trigger, previousClose)
+            // Neutral formations (notably symmetrical triangles) can break in
+            // either direction. Replay completed closes so a genuine breakout
+            // retest that holds outside the boundary remains confirmed, while
+            // a completed close back inside is recorded as a failed breakout.
+            var neutralBreak: Status? = null
+            for (index in firstAfterFormation until bars.size) {
+                val completedClose = bars[index].close
+                if (!completedClose.isFinite() || completedClose <= 0.0) continue
+                when (neutralBreak) {
+                    null -> when {
+                        completedClose > upperBoundary -> neutralBreak = Status.BREAKOUT
+                        completedClose < lowerBoundary -> neutralBreak = Status.BREAKDOWN
+                    }
+                    Status.BREAKOUT -> if (completedClose <= upperBoundary) return Status.FAILED_BREAKOUT
+                    Status.BREAKDOWN -> if (completedClose >= lowerBoundary) return Status.FAILED_BREAKDOWN
+                    else -> Unit
+                }
+            }
+            return neutralBreak ?: classifyStatus(direction, close, upperBoundary, lowerBoundary, atr, trigger,
+                previousClose ?: bars.getOrNull(bars.lastIndex - 1)?.close)
         }
         var confirmed = false
         for (index in firstAfterFormation until bars.size) {
@@ -1561,5 +1580,5 @@ internal object ChartPatternEngine {
     }
 
     private const val MIN_SWING_REVERSAL_ATR = 0.85
-    const val DETECTOR_VERSION = 30
+    const val DETECTOR_VERSION = 31
 }
