@@ -21,14 +21,14 @@ class CandlestickPatternEngineTest {
     }
 
     @Test fun distinguishesHammerFromHangingManByTrend() {
-        val down=downtrend()+c(6,98.8,99.1,96.5,99.0,2200.0)
+        val down=downtrend()+c(6,98.6,99.1,96.5,99.0,2200.0)
         val up=uptrend()+c(6,110.8,114.0,109.8,110.0,2200.0)
         assertTrue(CandlestickPatternEngine.Type.HAMMER in types(*down.toTypedArray()))
         assertTrue(CandlestickPatternEngine.Type.HANGING_MAN in types(*up.toTypedArray()))
     }
 
     @Test fun distinguishesInvertedHammerFromShootingStarByTrend() {
-        val down=downtrend()+c(6,98.8,102.0,98.5,99.0,1800.0)
+        val down=downtrend()+c(6,98.6,102.0,98.5,99.0,1800.0)
         val up=uptrend()+c(6,110.8,114.0,109.8,110.0,1800.0)
         assertTrue(CandlestickPatternEngine.Type.INVERTED_HAMMER in types(*down.toTypedArray()))
         assertTrue(CandlestickPatternEngine.Type.SHOOTING_STAR in types(*up.toTypedArray()))
@@ -36,7 +36,7 @@ class CandlestickPatternEngineTest {
 
     @Test fun confirmsHammerOnlyAfterFollowingCompletedCandleClosesAboveHigh() {
         val base=downtrend()+c(6,99.0,100.0,98.8,99.5)
-        val candidate=base+c(7,98.8,99.1,96.5,99.0)
+        val candidate=base+c(7,98.6,99.1,96.5,99.0)
         val confirmation=candidate+c(8,99.2,103.0,99.0,102.5)
         val hit=CandlestickPatternEngine.detect(confirmation).firstOrNull{
             it.type==CandlestickPatternEngine.Type.HAMMER&&it.confirmation==CandlestickPatternEngine.Confirmation.CONFIRMED
