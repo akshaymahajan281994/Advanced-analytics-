@@ -4249,9 +4249,14 @@ private fun homeStockSearch(){
   val ageLp=LinearLayout.LayoutParams(-1,-2);ageLp.bottomMargin=dp(9);content.addView(ageBox,ageLp)
   val qualityFilteredSetups=patternSetups.filter{it.qualityScore in qualityMin..qualityMax}
   val nowMillis=System.currentTimeMillis()
+  // Confirmation age applies only to completed, confirmed breakouts/breakdowns.
+  // Ready, detected, negated, achieved and candlestick categories remain visible
+  // regardless of confirmation timestamp or selected age window.
   val qualityAndAgeFilteredSetups=qualityFilteredSetups.filter{setup->
-   val confirmedAt=setup.confirmationTimestamp
-   confirmedAt>0L && nowMillis-confirmedAt<=ageLimit*24L*60L*60L*1000L
+   if(setup.status.equals("Breakout",true)||setup.status.equals("Breakdown",true)){
+    val confirmedAt=setup.confirmationTimestamp
+    confirmedAt>0L && nowMillis-confirmedAt<=ageLimit*24L*60L*60L*1000L
+   }else true
   };
   val signalTabs=LinearLayout(this).apply{orientation=0;gravity=Gravity.CENTER_VERTICAL}
   val signalLabels=listOf("Confirmed\nBreakouts","Ready to\nBreak Out","Confirmed\nBreakdowns","Ready to\nBreak Down")
