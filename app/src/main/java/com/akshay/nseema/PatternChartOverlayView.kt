@@ -187,19 +187,8 @@ internal class PatternChartOverlayView(
                 }
             }
         }
-        // Re-run the existing detector on the updated OHLC series while
-        // retaining the selected formation identity and neckline anchor.
-        val prior = detection
-        val candidates = ChartPatternEngine.detect(candles, timeframe = prior.timeframe, includeAwayFromTrigger = true).filter { candidate ->
-            candidate.pattern == prior.pattern && candidate.direction == prior.direction
-        }
-        val anchor = prior.neckline?.takeIf { it.isFinite() && it > 0.0 }
-        val refreshed = if (anchor == null) candidates.firstOrNull() else candidates.minByOrNull { candidate ->
-            val level = candidate.neckline ?: if (candidate.direction == ChartPatternEngine.Direction.BULLISH)
-                candidate.upperBoundary else candidate.lowerBoundary
-            abs(level - anchor)
-        }
-        if (refreshed != null) detection = refreshed
+        // Live quotes update the candle display only. The selected detection and its
+        // saved completed-candle status remain immutable until a new scan is run.
         invalidate()
     }
 
