@@ -844,4 +844,27 @@ class ChartPatternEngineTest {
         assertEquals(ChartPatternEngine.Status.FAILED_BREAKDOWN, failed)
     }
 
+
+    @Test fun symmetricalTriangleBreakoutRetestThatHoldsRemainsConfirmed() {
+        val closes = listOf(100.0, 100.0, 111.0, 110.5, 112.0)
+        val bars = closes.mapIndexed { i, close ->
+            ChartPatternEngine.Candle(1_700_000_000_000L + i * 60_000L,
+                close, close + 1.0, close - 1.0, close, 1000.0)
+        }
+        assertEquals(ChartPatternEngine.Status.BREAKOUT,
+            ChartPatternEngine.lifecycleStatus(ChartPatternEngine.Direction.NEUTRAL,
+                bars, 1, 112.0, 110.0, 90.0, 2.0, 110.0))
+    }
+
+    @Test fun symmetricalTriangleBreakoutIsFailedWhenCompletedCloseFallsBackInside() {
+        val closes = listOf(100.0, 100.0, 111.0, 110.5, 109.8)
+        val bars = closes.mapIndexed { i, close ->
+            ChartPatternEngine.Candle(1_700_000_000_000L + i * 60_000L,
+                close, close + 1.0, close - 1.0, close, 1000.0)
+        }
+        assertEquals(ChartPatternEngine.Status.FAILED_BREAKOUT,
+            ChartPatternEngine.lifecycleStatus(ChartPatternEngine.Direction.NEUTRAL,
+                bars, 1, 109.8, 110.0, 90.0, 2.0, 110.0))
+    }
+
 }
