@@ -662,6 +662,7 @@ private val scanUniverses=listOf(
   "Nifty Alpha Low Volatility 30" to "THEME_ALPHALOWVOL", "Nifty 200 Momentum 30" to "THEME_MOMENTUM",
   "Nifty 500 Multicap 50:25:25" to "THEME_MULTICAP", "Nifty M150 Quality 50" to "THEME_M150QUALITY",
   "Nifty CPSE" to "THEME_CPSE", "Nifty India Digital" to "THEME_DIGITAL",
+  "All NSE Equities" to "ALL", "F&O Indices" to "FNO_INDICES",
  )
 private fun universeLabel():String=scanUniverses.firstOrNull{it.second==(prefs.getString("scan_universe","NIFTY50")?:"NIFTY50")}?.first?:"Nifty 50"
 private fun universeSelector(){
