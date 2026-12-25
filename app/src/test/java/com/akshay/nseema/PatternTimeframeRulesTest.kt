@@ -142,7 +142,7 @@ class PatternTimeframeRulesTest {
              "closed_exchanges":["NSE"],"open_exchanges":[]},
             {"date":"2026-12-31","holiday_type":"SPECIAL_TIMING",
              "closed_exchanges":[],"open_exchanges":[
-               {"exchange":"NSE","start_time":1767167100000,"end_time":1767180600000}
+               {"exchange":"NSE","start_time":1798688700000,"end_time":1798702200000}
              ]}
           ]
         }""")
@@ -167,7 +167,7 @@ class PatternTimeframeRulesTest {
           "data":[
             {"date":"2026-12-31","holiday_type":"SPECIAL_TIMING",
              "closed_exchanges":[],"open_exchanges":[
-               {"exchange":"NSE","start_time":1767167100000,"end_time":1767180600000}
+               {"exchange":"NSE","start_time":1798688700000,"end_time":1798702200000}
              ]}
           ]
         }""")
