@@ -3589,16 +3589,13 @@ private fun homeStockSearch(){
       kotlin.math.abs(level-target)
      }
     }
-    val confirmedDetection=matchingDetection(batch)
-    val provisionalDetection=if(provisionalBatch!=null)matchingDetection(liveBatch?:provisionalBatch) else null
-    // Only label the chart provisional when this exact selected formation
-    // exists in the developing series. An unrelated unfinished candle must
-    // never make a confirmed-only chart look provisional.
-    // Candle rendering is independent of pattern matching; do not hide a live bar
-    // merely because its unfinished geometry no longer qualifies as a pattern.
+    // Candle rendering is independent of pattern matching; saved scan-time
+    // geometry is authoritative and must not be replaced by a fresh detector pass.
     val showProvisional=liveBatch!=null
     val displayBatch=liveBatch?:provisionalBatch?:batch
     val savedDetection=selectedSetup?.let{restorePatternGeometry(it,displayBatch.candles,tf)}
+    val confirmedDetection=if(savedDetection==null)matchingDetection(batch) else null
+    val provisionalDetection=if(savedDetection==null&&provisionalBatch!=null)matchingDetection(liveBatch?:provisionalBatch) else null
     val detection=savedDetection?:provisionalDetection?:confirmedDetection?:throw IllegalStateException("Saved formation geometry is unavailable for this older scan. Run a fresh scan once to save chart geometry.")
     runOnUiThread{
      if(isFinishing)return@runOnUiThread
