@@ -520,7 +520,7 @@ private fun patternCacheKey(universe:String=patternUniverse,tf:String=patternTim
   return "pattern_event_ledger_"+universe+"_"+tf.lowercase(Locale.US).replace(" ","_")+"_"+digest
  }
  private fun loadPatternEventLedger(universe:String,tf:String,patternId:String):List<PatternEventLedger.Event>{
-  val raw=prefs.getString(patternEventLedgerKey(universe,tf,patternId),"[]")?: "[]"
+  val raw=getSharedPreferences("pattern_event_ledger",MODE_PRIVATE).getString(patternEventLedgerKey(universe,tf,patternId),"[]")?: "[]"
   return runCatching{
    val array=org.json.JSONArray(raw)
    (0 until array.length()).mapNotNull{i->
@@ -536,7 +536,7 @@ private fun patternCacheKey(universe:String=patternUniverse,tf:String=patternTim
   events.forEach{event->array.put(JSONObject().put("type",event.type.name).put("timestamp",event.timestamp)
    .put("close",event.close).put("upper",event.upperBoundary).put("lower",event.lowerBoundary)
    .put("detector_version",event.detectorVersion))}
-  prefs.edit().putString(patternEventLedgerKey(universe,tf,patternId),array.toString()).apply()
+  getSharedPreferences("pattern_event_ledger",MODE_PRIVATE).edit().putString(patternEventLedgerKey(universe,tf,patternId),array.toString()).apply()
  }
  private fun recordPatternLifecycleHistory(
   universe:String,tf:String,symbol:String,detection:ChartPatternEngine.Detection,
