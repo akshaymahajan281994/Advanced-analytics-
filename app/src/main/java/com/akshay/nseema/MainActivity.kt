@@ -3693,11 +3693,15 @@ private fun homeStockSearch(){
     val detection=savedDetection?:provisionalDetection?:confirmedDetection?:throw IllegalStateException("Saved formation geometry is unavailable for this older scan. Run a fresh scan once to save chart geometry.")
     runOnUiThread{
      if(isFinishing)return@runOnUiThread
+     val lifecyclePatternId=listOf(symbol.uppercase(Locale.US),tf,detection.pattern.name,detection.direction.name,
+      detection.startTimestamp.toString()).joinToString("|")
+     val lifecycleEvents=loadPatternEventLedger(universe,tf,lifecyclePatternId)
      val chart=PatternChartOverlayView(
       this,displayBatch.candles,detection,dark,
       palette=paletteColors(),
       provisionalCandle=showProvisional,
-      completedCandleStatus=savedDetection?.status?:confirmedDetection?.status
+      completedCandleStatus=savedDetection?.status?:confirmedDetection?.status,
+      lifecycleEvents=lifecycleEvents
      ).apply{
       setBackgroundColor(paletteColors().card)
       contentDescription=if(showProvisional)"Live intrabar candle chart; completed-candle pattern status shown separately" else "Confirmed completed OHLC candles with pattern overlays"
