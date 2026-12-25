@@ -596,6 +596,57 @@ class ChartPatternEngineTest {
         assertTrue(result.upperBoundary > result.lowerBoundary)
     }
 
+    @Test fun descendingTriangleRejectsRisingOrUnstableSupport() {
+        val rows = structuralCandles(
+            baseClose = 115.0,
+            special = mapOf(
+                35 to (120.0 to 105.0),
+                40 to (115.0 to 110.0),
+                45 to (125.0 to 108.0),
+                50 to (115.0 to 113.0),
+                55 to (130.0 to 107.0),
+                60 to (115.0 to 116.0)
+            )
+        )
+        assertTrue(ChartPatternEngine.detect(rows).none {
+            it.pattern == ChartPatternEngine.PatternType.DESCENDING_TRIANGLE
+        })
+    }
+
+    @Test fun symmetricalTriangleRejectsDivergingBoundaries() {
+        val rows = structuralCandles(
+            baseClose = 110.0,
+            special = mapOf(
+                35 to (120.0 to 100.0),
+                40 to (110.0 to 105.0),
+                45 to (125.0 to 95.0),
+                50 to (110.0 to 100.0),
+                55 to (130.0 to 90.0),
+                60 to (110.0 to 95.0)
+            )
+        )
+        assertTrue(ChartPatternEngine.detect(rows).none {
+            it.pattern == ChartPatternEngine.PatternType.SYMMETRICAL_TRIANGLE
+        })
+    }
+
+    @Test fun rectangleRejectsClearlySlopingParallelChannel() {
+        val rows = structuralCandles(
+            baseClose = 110.0,
+            special = mapOf(
+                35 to (120.0 to 100.0),
+                40 to (110.0 to 105.0),
+                45 to (125.0 to 105.0),
+                50 to (115.0 to 110.0),
+                55 to (130.0 to 110.0),
+                60 to (120.0 to 115.0)
+            )
+        )
+        assertTrue(ChartPatternEngine.detect(rows).none {
+            it.pattern == ChartPatternEngine.PatternType.RECTANGLE
+        })
+    }
+
     @Test fun headAndShouldersRequiresFiveAlternatingStructuralPivots() {
         val rows = structuralCandles(
             baseClose = 115.0,
