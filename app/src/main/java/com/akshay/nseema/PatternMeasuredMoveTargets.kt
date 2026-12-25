@@ -1,7 +1,5 @@
 package com.akshay.nseema
 
-import kotlin.math.abs
-
 /**
  * Pattern-family measured-move targets.
  *
@@ -53,7 +51,7 @@ internal object PatternMeasuredMoveTargets {
             ChartPatternEngine.PatternType.ASCENDING_TRIANGLE,
             ChartPatternEngine.PatternType.DESCENDING_TRIANGLE,
             ChartPatternEngine.PatternType.SYMMETRICAL_TRIANGLE ->
-                maxOf(endHeight, startHeight.takeIf { it.isFinite() && it > 0.0 } ?: endHeight)
+                startHeight.takeIf { it.isFinite() && it > 0.0 } ?: return null
             else -> endHeight
         }
         val swings = detection.swingPoints
