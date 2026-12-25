@@ -87,7 +87,10 @@ internal object PatternMonteCarloEngine {
         require(blockLength in 1..20)
         val stock = context.stockReturns.filter { it.isFinite() && it > -1.0 }
         require(stock.size >= 10) { "At least 10 valid stock returns are required" }
-        val factorModel = fitFactorModel(stock, context.niftyReturns, context.sectorReturns)
+        // Fit factors against the original, unfiltered rows. Filtering stock returns first
+        // shifts every subsequent index and pairs a stock return with the wrong
+        // Nifty/sector observation whenever an invalid stock row is present.
+        val factorModel = fitFactorModel(context.stockReturns, context.niftyReturns, context.sectorReturns)
         val baseVol = sampleStd(stock)
         require(baseVol > 0.0 && baseVol.isFinite()) { "Stock return volatility is unavailable" }
 
