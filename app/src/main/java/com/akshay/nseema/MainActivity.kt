@@ -4230,7 +4230,7 @@ private fun homeStockSearch(){
   val qualityLp=LinearLayout.LayoutParams(-1,-2);qualityLp.bottomMargin=dp(9);content.addView(qualityBox,qualityLp)
   // Confirmation-age is a display-only filter. It never changes scanning or stored pattern results.
   val agePrefs=prefs
-  val ageLimit=agePrefs.getInt("pattern_confirmation_age_days",30).coerceIn(0,120)
+  val ageLimit=agePrefs.getInt("pattern_confirmation_age_days",30).coerceIn(1,120)
   val ageBox=LinearLayout(this).apply{orientation=1;setPadding(dp(12),dp(10),dp(12),dp(10));background=glassPanel(panel(),16)}
   val ageHeader=LinearLayout(this).apply{orientation=0;gravity=Gravity.CENTER_VERTICAL}
   ageHeader.addView(txt("CONFIRMATION AGE",10f,ink(),true),LinearLayout.LayoutParams(0,-2,1f))
@@ -4238,9 +4238,9 @@ private fun homeStockSearch(){
   ageHeader.addView(ageValue);ageBox.addView(ageHeader)
   ageBox.addView(txt("Show confirmed patterns within the selected number of days.",9f,muted()).apply{setPadding(0,dp(3),0,dp(5))})
   val ageSeek=android.widget.SeekBar(this).apply{
-   max=120;progress=ageLimit
+   max=119;progress=ageLimit-1
    setOnSeekBarChangeListener(object:android.widget.SeekBar.OnSeekBarChangeListener{
-    override fun onProgressChanged(bar:android.widget.SeekBar?,value:Int,fromUser:Boolean){if(fromUser){val v=value.coerceIn(0,120);ageValue.text="Last $v days";agePrefs.edit().putInt("pattern_confirmation_age_days",v).apply()}}
+    override fun onProgressChanged(bar:android.widget.SeekBar?,value:Int,fromUser:Boolean){if(fromUser){val v=(value+1).coerceIn(1,120);ageValue.text="Last $v days";agePrefs.edit().putInt("pattern_confirmation_age_days",v).apply()}}
     override fun onStartTrackingTouch(bar:android.widget.SeekBar?){}
     override fun onStopTrackingTouch(bar:android.widget.SeekBar?){render("Patterns")}
    })
@@ -4251,7 +4251,7 @@ private fun homeStockSearch(){
   val nowMillis=System.currentTimeMillis()
   val qualityAndAgeFilteredSetups=qualityFilteredSetups.filter{setup->
    val confirmedAt=setup.confirmationTimestamp
-   confirmedAt>0L && (ageLimit==0 || nowMillis-confirmedAt<=ageLimit*24L*60L*60L*1000L)
+   confirmedAt>0L && nowMillis-confirmedAt<=ageLimit*24L*60L*60L*1000L
   };
   val signalTabs=LinearLayout(this).apply{orientation=0;gravity=Gravity.CENTER_VERTICAL}
   val signalLabels=listOf("Confirmed\nBreakouts","Ready to\nBreak Out","Confirmed\nBreakdowns","Ready to\nBreak Down")
