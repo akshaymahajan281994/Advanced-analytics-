@@ -3795,6 +3795,19 @@ private fun homeStockSearch(){
   }
   addTool(refreshSignalsAction,0.62f,0)
   content.addView(toolbar)
+  // If Android reclaimed the app process during a pattern scan, its in-memory
+  // task cannot be restored by the Service. The durable per-symbol checkpoint
+  // remains in SharedPreferences; when the user returns to Patterns, rebuild the
+  // task from the current Activity and resume automatically from that checkpoint.
+  if(prefs.getBoolean("pattern_scan_active",false) && !PatternScanForegroundService.isRunning()){
+   patternScanButton?.postDelayed({
+    if(!isFinishing && !patternLoading &&
+       prefs.getBoolean("pattern_scan_active",false) &&
+       !PatternScanForegroundService.isRunning()){
+     patternScanButton?.performClick()
+    }
+   },350L)
+  }
   val universeRaw=prefs.getString("universe_instruments_"+patternUniverse,null)
   val constituents=runCatching{
    val arr=org.json.JSONArray(universeRaw?: "[]")
