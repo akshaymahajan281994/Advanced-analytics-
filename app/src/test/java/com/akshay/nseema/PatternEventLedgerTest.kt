@@ -35,6 +35,24 @@ class PatternEventLedgerTest {
         assertEquals(1, events.count { it.type == PatternEventLedger.EventType.CONFIRMED_BREAKOUT })
     }
 
+    @Test fun targetCanBeAchievedOnTheSameCandleThatConfirmsBreakout() {
+        val events = PatternEventLedger.append(
+            PatternEventLedger.append(emptyList(), snapshot(1, 100.0)),
+            snapshot(2, 111.0, high = 112.0, target = 110.0)
+        )
+        assertEquals(1, events.count { it.type == PatternEventLedger.EventType.CONFIRMED_BREAKOUT })
+        assertEquals(1, events.count { it.type == PatternEventLedger.EventType.TARGET_ACHIEVED })
+        assertTrue(events.indexOfFirst { it.type == PatternEventLedger.EventType.CONFIRMED_BREAKOUT } <
+            events.indexOfFirst { it.type == PatternEventLedger.EventType.TARGET_ACHIEVED })
+    }
+
+    @Test fun staleOrDuplicateSnapshotsDoNotAppendEvents() {
+        var events = PatternEventLedger.append(emptyList(), snapshot(1, 100.0))
+        val original = events
+        events = PatternEventLedger.append(events, snapshot(1, 106.0))
+        assertEquals(original, events)
+    }
+
     @Test fun laterBreakoutCyclesAreRecordedAfterFailedAttempt() {
         var events = PatternEventLedger.append(emptyList(), snapshot(1, 100.0))
         events = PatternEventLedger.append(events, snapshot(2, 106.0))
