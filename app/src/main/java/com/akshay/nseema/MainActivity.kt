@@ -4225,7 +4225,7 @@ private fun homeStockSearch(){
     if(p.tentativeTarget>0.0){
      val targetLabel=when(p.targetLifecycleStatus){
       "ACHIEVED"->"TARGET ACHIEVED"
-      "ACTIVE"->"Confirmed target"
+      "ACTIVE"->"Indicative target"
       else->"Tentative target"
      }
      val targetColor=if(p.targetLifecycleStatus=="ACHIEVED")muted() else positive()
