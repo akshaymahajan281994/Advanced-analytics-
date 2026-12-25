@@ -122,6 +122,21 @@ internal object ChartPatternEngine {
             .flatMap { confirmedPivots(candles, it) }
             .distinctBy { it.index to it.isHigh }
             .sortedBy { it.index }
+            .let { merged ->
+                val collapsed = mutableListOf<SwingPoint>()
+                merged.forEach { point ->
+                    val previous = collapsed.lastOrNull()
+                    if (previous != null && previous.isHigh == point.isHigh) {
+                        val keepPoint = if (point.isHigh) {
+                            if (point.price >= previous.price) point else previous
+                        } else {
+                            if (point.price <= previous.price) point else previous
+                        }
+                        collapsed[collapsed.lastIndex] = keepPoint
+                    } else collapsed += point
+                }
+                collapsed
+            }
         // Three confirmed pivots are sufficient for double tops/bottoms; each other detector enforces its own structural minimum.
         if (pivots.size < 3) return emptyList()
         val atr = wilderAtr(candles, 14)
