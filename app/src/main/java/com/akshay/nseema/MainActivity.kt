@@ -3801,7 +3801,7 @@ private fun homeStockSearch(){
         // Use the actual first completed candle that crossed the trigger after
         // this formation ended, not whichever candle happens to be latest now.
         val volumeStats=if(confirmedBreak)PatternScanAdapter.confirmationVolumeStats(
-         candleBatch.candles,d.endIndex,d.direction,triggerLevel,d.status
+         candleBatch.candles,d
         ) else PatternScanAdapter.ConfirmationVolumeStats()
         val confirmationVolume=volumeStats.volume
         val averageConfirmationVolume=volumeStats.averageVolume20
