@@ -2640,6 +2640,12 @@ private fun homeStockSearch(){
     val developing=if(isProvisional) PatternScanAdapter.detectDeveloping(
      setup.symbol,patternTimeframe,completed,openRows,now,0.0
     ).firstOrNull(::samePattern) else null
+    val confirmed=if(developing==null) PatternScanAdapter.detect(setup.symbol,patternTimeframe,completed,0.0).firstOrNull(::samePattern) else null
+    val lifecycleDetection=confirmed?.detection?:restorePatternGeometry(setup,completed.candles,patternTimeframe)
+    if(lifecycleDetection!=null&&completed.candles.isNotEmpty()){
+     recordPatternLifecycleHistory(prefs.getString("pattern_universe",patternUniverse)?:patternUniverse,
+      patternTimeframe,setup.symbol,lifecycleDetection,completed.candles,setup.tentativeTarget)
+    }
     if(developing!=null) {
      val d=developing.detection
      val boundary=when(d.direction){ChartPatternEngine.Direction.BULLISH->d.upperBoundary;ChartPatternEngine.Direction.BEARISH->d.lowerBoundary;else->if(d.upperDistanceAtr<=d.lowerDistanceAtr)d.upperBoundary else d.lowerBoundary}
@@ -2647,7 +2653,6 @@ private fun homeStockSearch(){
      refreshed[key]=setup.copy(neckline=boundary,ltp=d.latestClose,atr=d.atr,invalidationLevel=invalidation,qualityScore=d.qualityScore,
       note="PROVISIONAL - Developing OHLC refreshed at "+now.toLocalTime().toString().take(8)+". Confirmation waits for candle close.")
     } else {
-     val confirmed=PatternScanAdapter.detect(setup.symbol,patternTimeframe,completed,0.0).firstOrNull(::samePattern)
      if(confirmed==null) {
       // Keep the original setup alive even when the detector no longer
       // rediscovers its geometry. A confirmed lifecycle is evaluated against
