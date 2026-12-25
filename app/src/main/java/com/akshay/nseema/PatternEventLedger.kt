@@ -54,8 +54,7 @@ internal object PatternEventLedger {
 
         val events = history.toMutableList()
         fun add(type: EventType) {
-            val last = events.lastOrNull()
-            if (last?.type == type && last.timestamp == snapshot.timestamp) return
+            if (events.any { it.type == type && it.timestamp == snapshot.timestamp }) return
             events += Event(snapshot.patternId, type, snapshot.timestamp, snapshot.close,
                 snapshot.upperBoundary, snapshot.lowerBoundary, snapshot.detectorVersion)
         }
@@ -66,11 +65,18 @@ internal object PatternEventLedger {
         }
         if (history.isEmpty()) add(EventType.DETECTED)
 
-        // Record first wick crossings only; repeated polling cannot duplicate them.
+        // Record one wick-cross event per attempt cycle. Repeated polling of
+        // the same candle is idempotent, while a later attempt after a failed
+        // confirmation/return-inside is retained as a distinct event.
+        val latestCycleReset = maxOf(
+            history.indexOfLast { it.type == EventType.RETURNED_INSIDE },
+            history.indexOfLast { it.type == EventType.FAILED_BREAKOUT || it.type == EventType.FAILED_BREAKDOWN }
+        )
+        val cycleHistory = history.drop(latestCycleReset + 1)
         if (snapshot.intrabarHigh > snapshot.upperBoundary &&
-            history.none { it.type == EventType.INTRABAR_UPPER_CROSS }) add(EventType.INTRABAR_UPPER_CROSS)
+            cycleHistory.none { it.type == EventType.INTRABAR_UPPER_CROSS }) add(EventType.INTRABAR_UPPER_CROSS)
         if (snapshot.intrabarLow < snapshot.lowerBoundary &&
-            history.none { it.type == EventType.INTRABAR_LOWER_CROSS }) add(EventType.INTRABAR_LOWER_CROSS)
+            cycleHistory.none { it.type == EventType.INTRABAR_LOWER_CROSS }) add(EventType.INTRABAR_LOWER_CROSS)
 
         val confirmed = if (!snapshot.completedCandle) null else when {
             snapshot.close > snapshot.upperBoundary -> EventType.CONFIRMED_BREAKOUT
