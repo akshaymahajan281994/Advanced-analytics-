@@ -49,9 +49,15 @@ internal object PatternScanAdapter {
             return ConfirmationVolumeStats()
         val confirmationIndex = when (status) {
             ChartPatternEngine.Status.BREAKOUT -> (formationEndIndex + 1 until candles.size)
-                .firstOrNull { candles[it].close > trigger }
+                .firstOrNull { i ->
+                    val line = trigger
+                    candles[i].close > line
+                }
             ChartPatternEngine.Status.BREAKDOWN -> (formationEndIndex + 1 until candles.size)
-                .firstOrNull { candles[it].close < trigger }
+                .firstOrNull { i ->
+                    val line = trigger
+                    candles[i].close < line
+                }
             else -> null
         } ?: return ConfirmationVolumeStats()
         val volume = candles[confirmationIndex].volume.takeIf { it.isFinite() && it > 0.0 }
@@ -136,10 +142,8 @@ internal object PatternScanAdapter {
                     .thenBy { it.detection.detectedTimestamp }
                     .thenBy { -minOf(it.detection.upperDistanceAtr, it.detection.lowerDistanceAtr) }
             )!! }
-            .sortedWith(compareBy<StockDetection> {
-                minOf(it.detection.upperDistanceAtr, it.detection.lowerDistanceAtr)
-            }.thenByDescending { it.detection.qualityScore }
-             .thenByDescending { it.detection.detectedTimestamp })
+            .sortedWith(compareByDescending<StockDetection> { it.detection.detectedTimestamp }
+                .thenByDescending { it.detection.qualityScore })
     }
 
     /** Independent latest-bar candlestick opportunities, even when no chart
@@ -147,18 +151,20 @@ internal object PatternScanAdapter {
     internal fun applyLiveLifecycle(detection: ChartPatternEngine.Detection, livePrice: Double): ChartPatternEngine.Detection {
         if (!livePrice.isFinite() || livePrice <= 0.0 ||
             detection.status in setOf(
-                ChartPatternEngine.Status.INVALIDATED,
+                ChartPatternEngine.Status.BREAKOUT,
+                ChartPatternEngine.Status.BREAKDOWN,
                 ChartPatternEngine.Status.FAILED_BREAKOUT,
-                ChartPatternEngine.Status.FAILED_BREAKDOWN
+                ChartPatternEngine.Status.FAILED_BREAKDOWN,
+                ChartPatternEngine.Status.INVALIDATED
             )) return detection
         val status = ChartPatternEngine.liveStatus(detection, livePrice)
         return detection.copy(
             status = status,
             latestClose = livePrice,
-            upperDistancePct = (detection.upperBoundary - livePrice) / livePrice * 100.0,
-            lowerDistancePct = (livePrice - detection.lowerBoundary) / livePrice * 100.0,
-            upperDistanceAtr = (detection.upperBoundary - livePrice) / detection.atr,
-            lowerDistanceAtr = (livePrice - detection.lowerBoundary) / detection.atr,
+            upperDistancePct = kotlin.math.abs(detection.upperBoundary - livePrice) / livePrice * 100.0,
+            lowerDistancePct = kotlin.math.abs(livePrice - detection.lowerBoundary) / livePrice * 100.0,
+            upperDistanceAtr = kotlin.math.abs(detection.upperBoundary - livePrice) / detection.atr,
+            lowerDistanceAtr = kotlin.math.abs(livePrice - detection.lowerBoundary) / detection.atr,
             proximityLabel = when (status) {
                 ChartPatternEngine.Status.READY_TO_BREAK_OUT -> "Intrabar test of breakout level"
                 ChartPatternEngine.Status.READY_TO_BREAK_DOWN -> "Intrabar test of breakdown level"
