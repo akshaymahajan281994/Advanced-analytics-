@@ -461,12 +461,14 @@ internal object ChartPatternEngine {
                 val lowerHighs = highs.zipWithNext().count { (a, b) ->
                     b.price < a.price - max(atr * 0.08, upperMean * 0.0005)
                 }
+                val strictlyRisingSupport = lows.zipWithNext().all { (a, b) -> b.price > a.price }
+                val strictlyFallingResistance = highs.zipWithNext().all { (a, b) -> b.price < a.price }
                 val converging = endWidth < startWidth * 0.90
 
                 val type = when {
-                    upperFlat && lowerMove > atr * 0.35 && higherLows >= 2 ->
+                    upperFlat && lowerMove > atr * 0.35 && higherLows >= 2 && strictlyRisingSupport ->
                         PatternType.ASCENDING_TRIANGLE
-                    lowerFlat && upperMove < -atr * 0.35 && lowerHighs >= 2 ->
+                    lowerFlat && upperMove < -atr * 0.35 && lowerHighs >= 2 && strictlyFallingResistance ->
                         PatternType.DESCENDING_TRIANGLE
                     !upperFlat && !lowerFlat && upper.slope < 0.0 && lower.slope > 0.0 && converging ->
                         PatternType.SYMMETRICAL_TRIANGLE
