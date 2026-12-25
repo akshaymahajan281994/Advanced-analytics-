@@ -4294,7 +4294,8 @@ private fun homeStockSearch(){
    matchingSetup?.let{setup->
     val dateFormat=java.text.SimpleDateFormat("dd MMM yyyy",Locale.US)
     val confirmedDate=setup.confirmationTimestamp.takeIf{it>0L}?.let{dateFormat.format(java.util.Date(it))}?: "Not confirmed"
-    name.addView(txt("Breakout Confirmed · $confirmedDate",8f,muted()))
+    val confirmationLabel=if(setup.direction.equals("Bearish",true)) "Breakdown Confirmed" else "Breakout Confirmed"
+    name.addView(txt("$confirmationLabel · $confirmedDate",8f,muted()))
    }
    top.addView(name,LinearLayout.LayoutParams(0,-2,1f))
    top.addView(txt("CHART",8f,accent,true).apply{
