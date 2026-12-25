@@ -76,7 +76,7 @@ class CandlestickPatternEngineTest {
     @Test fun contextScoreUsesTrendVolumeRsiAndSupport() {
         val candles=downtrend().toMutableList()
         candles[5]=candles[5].copy(volume=2500.0)
-        candles += c(6,98.0,98.2,94.0,98.8,3000.0)
+        candles += c(6,98.0,99.0,94.0,98.8,3000.0)
         val detection=CandlestickPatternEngine.detect(candles).first{it.type==CandlestickPatternEngine.Type.HAMMER}
         assertEquals(CandlestickPatternEngine.Trend.DOWNTREND,detection.trend)
         assertTrue(detection.relativeVolume!!>1.0)
