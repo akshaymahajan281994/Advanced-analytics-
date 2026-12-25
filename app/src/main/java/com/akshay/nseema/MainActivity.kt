@@ -4171,6 +4171,53 @@ private fun homeStockSearch(){
    Triple("Ready down",countedSetups.count{it.status.equals("Ready to Break Down",true)},blend(negative(),accent,0.35f))
   )
   distributionCard("PATTERN STATUS",patternStatusSlices.sumOf{it.second},patternStatusSlices)
+  // User-selectable quality range; persisted independently of status/timeframe tabs.
+  val qualityPrefs=prefs
+  val qualityMin=qualityPrefs.getInt("pattern_quality_min",70).coerceIn(0,100)
+  val qualityMax=qualityPrefs.getInt("pattern_quality_max",100).coerceIn(qualityMin,100)
+  val qualityBox=LinearLayout(this).apply{orientation=1;setPadding(dp(12),dp(10),dp(12),dp(10));background=glassPanel(panel(),16)}
+  val qualityHeader=LinearLayout(this).apply{orientation=0;gravity=Gravity.CENTER_VERTICAL}
+  qualityHeader.addView(txt("STRUCTURE QUALITY RANGE",10f,ink(),true),LinearLayout.LayoutParams(0,-2,1f))
+  val qualityValue=txt("$qualityMin–$qualityMax",12f,accent,true)
+  qualityHeader.addView(qualityValue)
+  qualityBox.addView(qualityHeader)
+  qualityBox.addView(txt("Filter patterns by their current quality score",9f,muted()).apply{setPadding(0,dp(3),0,dp(5))})
+  fun qualitySeek(initial:Int,onValue:(Int)->Unit):android.widget.SeekBar{
+   return android.widget.SeekBar(this).apply{
+    max=100;progress=initial
+    setOnSeekBarChangeListener(object:android.widget.SeekBar.OnSeekBarChangeListener{
+     override fun onProgressChanged(bar:android.widget.SeekBar?,value:Int,fromUser:Boolean){if(fromUser)onValue(value)}
+     override fun onStartTrackingTouch(bar:android.widget.SeekBar?){}
+     override fun onStopTrackingTouch(bar:android.widget.SeekBar?){}
+    })
+   }
+  }
+  var selectedQualityMin=qualityMin
+  var selectedQualityMax=qualityMax
+  val minLabel=txt("Minimum · $selectedQualityMin",9f,muted(),true)
+  val maxLabel=txt("Maximum · $selectedQualityMax",9f,muted(),true)
+  qualityBox.addView(minLabel)
+  qualityBox.addView(qualitySeek(selectedQualityMin){v->
+   selectedQualityMin=v.coerceAtMost(selectedQualityMax)
+   qualityPrefs.edit().putInt("pattern_quality_min",selectedQualityMin).apply()
+   minLabel.text="Minimum · $selectedQualityMin";qualityValue.text="$selectedQualityMin–$selectedQualityMax";render("Patterns")
+  })
+  qualityBox.addView(maxLabel)
+  qualityBox.addView(qualitySeek(selectedQualityMax){v->
+   selectedQualityMax=v.coerceAtLeast(selectedQualityMin)
+   qualityPrefs.edit().putInt("pattern_quality_max",selectedQualityMax).apply()
+   maxLabel.text="Maximum · $selectedQualityMax";qualityValue.text="$selectedQualityMin–$selectedQualityMax";render("Patterns")
+  })
+  val qualityPresets=LinearLayout(this).apply{orientation=0;gravity=Gravity.CENTER_VERTICAL}
+  listOf(Triple("All",0,100),Triple("Moderate+",55,100),Triple("Strong+",70,100),Triple("Very strong",85,100)).forEach{(label,low,high)->
+   val chip=txt(label,8f,accent,true).apply{setPadding(dp(7),dp(6),dp(7),dp(6));background=glassPanel(paletteColors().accentTint,10);setOnClickListener{
+    qualityPrefs.edit().putInt("pattern_quality_min",low).putInt("pattern_quality_max",high).apply();render("Patterns")
+   }}
+   qualityPresets.addView(chip,LinearLayout.LayoutParams(0,-2,1f).apply{marginEnd=dp(3)})
+  }
+  qualityBox.addView(qualityPresets)
+  val qualityLp=LinearLayout.LayoutParams(-1,-2);qualityLp.bottomMargin=dp(9);content.addView(qualityBox,qualityLp)
+  val qualityFilteredSetups=patternSetups.filter{it.qualityScore in qualityMin..qualityMax}
   val signalTabs=LinearLayout(this).apply{orientation=0;gravity=Gravity.CENTER_VERTICAL}
   val signalLabels=listOf("Confirmed\nBreakouts","Ready to\nBreak Out","Confirmed\nBreakdowns","Ready to\nBreak Down")
   val signalKeys=listOf("Breakout","Ready to Break Out","Breakdown","Ready to Break Down")
