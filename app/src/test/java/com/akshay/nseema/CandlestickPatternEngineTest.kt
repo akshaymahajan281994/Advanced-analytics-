@@ -22,14 +22,14 @@ class CandlestickPatternEngineTest {
 
     @Test fun distinguishesHammerFromHangingManByTrend() {
         val down=downtrend()+c(6,98.6,99.1,96.5,99.0,2200.0)
-        val up=uptrend()+c(6,110.8,114.0,110.0,110.4,2200.0)
+        val up=uptrend()+c(6,110.7,114.0,110.2,111.2,2200.0)
         assertTrue(CandlestickPatternEngine.Type.HAMMER in types(*down.toTypedArray()))
         assertTrue(CandlestickPatternEngine.Type.HANGING_MAN in types(*up.toTypedArray()))
     }
 
     @Test fun distinguishesInvertedHammerFromShootingStarByTrend() {
         val down=downtrend()+c(6,98.6,102.0,98.5,99.0,1800.0)
-        val up=uptrend()+c(6,110.8,114.0,110.0,110.4,1800.0)
+        val up=uptrend()+c(6,111.2,114.0,110.2,110.7,1800.0)
         assertTrue(CandlestickPatternEngine.Type.INVERTED_HAMMER in types(*down.toTypedArray()))
         assertTrue(CandlestickPatternEngine.Type.SHOOTING_STAR in types(*up.toTypedArray()))
     }
