@@ -268,9 +268,6 @@ class MainActivity:Activity(){
   // Keep the brand mark static; avoid recreating an infinite animator on each render.
   brandTitle.alpha=1f
   top.addView(brand,LinearLayout.LayoutParams(0,-2,1f))
-  val liveBadge=LinearLayout(this).apply{orientation=0;gravity=Gravity.CENTER_VERTICAL;setPadding(dp(9),dp(6),dp(10),dp(6));background=GradientDrawable().apply{setColor(Color.argb(if(dark)115 else 105,Color.red(accent),Color.green(accent),Color.blue(accent)));cornerRadius=dp(18).toFloat();setStroke(dp(1),Color.argb(110,Color.red(accent),Color.green(accent),Color.blue(accent)))}}
-  val pulse=txt("●",9f,accent,true);liveBadge.addView(pulse);liveBadge.addView(txt(" PULSE",9f,contrastOn(accent),true));top.addView(liveBadge)
-  pulse.alpha=0.9f
   root.addView(top)
   val scroll=ScrollView(this).apply{clipToPadding=false;setFillViewport(false);isSmoothScrollingEnabled=true}
   activeScrollView=scroll
