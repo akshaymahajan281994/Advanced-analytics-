@@ -148,7 +148,7 @@ class MainActivity:Activity(){
   val colors=paletteSpec(name).colors(darkMode)
   return colors.background to colors.card
  }
- private fun paletteColors(name:String = prefs.getString("palette","Ivory Forest") ?: "Ivory Forest")=paletteSpec(name).colors(dark)
+ private fun paletteColors(name:String = prefs.getString("palette","Slate & ink blue") ?: "Slate & ink blue")=paletteSpec(name).colors(dark)
   private fun paletteAccent(name:String)=paletteSpec(name).colors(dark).primary
  private fun paletteSecondary(name:String)=paletteSpec(name).colors(dark).muted
  private fun applyPalette(name:String,darkMode:Boolean){
@@ -162,16 +162,16 @@ class MainActivity:Activity(){
  private fun bg()=paletteColors().background
  private fun panel()=paletteColors().card
  private fun softPanel()=if(dark)Color.argb(164,Color.red(blend(panel(),accent,0.16f)),Color.green(blend(panel(),accent,0.16f)),Color.blue(blend(panel(),accent,0.16f))) else Color.argb(150,255,255,255)
- private fun ink()=paletteSpec((prefs.getString("palette","Ivory Forest") ?: "Ivory Forest")).colors(dark).text
- private fun muted()=paletteSpec((prefs.getString("palette","Ivory Forest") ?: "Ivory Forest")).colors(dark).muted
+ private fun ink()=paletteSpec((prefs.getString("palette","Slate & ink blue") ?: "Slate & ink blue")).colors(dark).text
+ private fun muted()=paletteSpec((prefs.getString("palette","Slate & ink blue") ?: "Slate & ink blue")).colors(dark).muted
  private fun contrastOn(c:Int):Int{val lum=(0.2126*Color.red(c)+0.7152*Color.green(c)+0.0722*Color.blue(c))/255.0;return if(lum>0.58)Color.rgb(20,24,29) else Color.WHITE}
- private fun positive()=paletteSpec((prefs.getString("palette","Ivory Forest") ?: "Ivory Forest")).colors(dark).gain
- private fun negative()=paletteSpec((prefs.getString("palette","Ivory Forest") ?: "Ivory Forest")).colors(dark).loss
+ private fun positive()=paletteSpec((prefs.getString("palette","Slate & ink blue") ?: "Slate & ink blue")).colors(dark).gain
+ private fun negative()=paletteSpec((prefs.getString("palette","Slate & ink blue") ?: "Slate & ink blue")).colors(dark).loss
  private fun blend(base:Int,overlay:Int,amount:Float):Int=Color.rgb((Color.red(base)*(1-amount)+Color.red(overlay)*amount).toInt(),(Color.green(base)*(1-amount)+Color.green(overlay)*amount).toInt(),(Color.blue(base)*(1-amount)+Color.blue(overlay)*amount).toInt())
   private fun shape(c:Int)=GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM,intArrayOf(
    Color.argb(if(dark)190 else 228,Color.red(blend(c,Color.WHITE,if(dark)0.10f else 0.30f)),Color.green(blend(c,Color.WHITE,if(dark)0.10f else 0.30f)),Color.blue(blend(c,Color.WHITE,if(dark)0.10f else 0.30f))),
    Color.argb(if(dark)184 else 216,Color.red(c),Color.green(c),Color.blue(c))
-  )).apply{cornerRadius=dp(17).toFloat();setStroke(dp(1),paletteSpec((prefs.getString("palette","Ivory Forest") ?: "Ivory Forest")).colors(dark).divider)}
+  )).apply{cornerRadius=dp(17).toFloat();setStroke(dp(1),paletteSpec((prefs.getString("palette","Slate & ink blue") ?: "Slate & ink blue")).colors(dark).divider)}
  private fun txt(s:String,size:Float=14f,color:Int=ink(),bold:Boolean=false)=TextView(this).apply{text=s;textSize=size;setTextColor(color);typeface=Typeface.create("sans-serif",if(bold)Typeface.BOLD else Typeface.NORMAL);includeFontPadding=false}
  // Keep list rows stable; replaying entrance animations after every render creates flashes.
  private fun animateEntry(view:View,delay:Long=0L){view.animate().cancel();view.alpha=1f;view.translationY=0f}
@@ -194,11 +194,11 @@ class MainActivity:Activity(){
    runCatching {
     if(!prefs.getBoolean("palette_pack_v3",false)){
      val savedPalette=prefs.getString("palette",null)
-     val migratedPalette=when(savedPalette){"Forest Ivory","Oat & forest","Oat & Forest"->"Ivory Forest";else->AppPalettes.find(savedPalette)?.name?:AppPalettes.default.name}
+     val migratedPalette=when(savedPalette){"Forest Ivory","Oat & forest","Oat & Forest"->"Slate & ink blue";else->AppPalettes.find(savedPalette)?.name?:AppPalettes.default.name}
      prefs.edit().putString("palette",migratedPalette).putBoolean("palette_pack_v3",true).apply()
     }
-   val launchPalette=(prefs.getString("palette","Ivory Forest") ?: "Ivory Forest")?:"Ivory Forest"
-   val launchDark=prefs.getBoolean("dark",prefs.getBoolean("default_dark",false))
+   val launchPalette=(prefs.getString("palette","Slate & ink blue") ?: "Slate & ink blue")?:"Slate & ink blue"
+   val launchDark=prefs.getBoolean("dark",prefs.getBoolean("default_dark",true))
    applyPalette(launchPalette,launchDark)
    accent=paletteSpec(launchPalette).colors(launchDark).primary;dark=launchDark
    window.statusBarColor=bg();window.navigationBarColor=bg()
@@ -318,7 +318,7 @@ class MainActivity:Activity(){
     }else null
     setOnClickListener{render(target)}
    }
-   val themedIcon=paletteSpec(prefs.getString("palette","Ivory Forest") ?: "Ivory Forest").colors(dark).primary
+   val themedIcon=paletteSpec(prefs.getString("palette","Slate & ink blue") ?: "Slate & ink blue").colors(dark).primary
    val iconColor=if(selectedTab)if(dark)themedIcon else blend(themedIcon,Color.BLACK,0.10f) else if(dark)blend(themedIcon,Color.WHITE,0.32f) else blend(themedIcon,Color.BLACK,0.48f)
    val labelColor=if(selectedTab)if(dark)blend(themedIcon,Color.WHITE,0.20f) else blend(themedIcon,Color.BLACK,0.12f) else paletteColors().muted
    item.addView(txt(navIcons[index],17f,iconColor,true).apply{gravity=Gravity.CENTER})
@@ -362,7 +362,7 @@ class MainActivity:Activity(){
   }
  }
  private fun pulseSurface(surface:View,radiusDp:Int):FrameLayout{
-  val palette=prefs.getString("palette","Ivory Forest")?:"Ivory Forest"
+  val palette=prefs.getString("palette","Slate & ink blue")?:"Slate & ink blue"
   val accentColor=paletteAccent(palette)
   val beamColor=blend(accentColor,Color.WHITE,if(dark)0.88f else 0.80f)
   val beam=View(this).apply{
@@ -451,7 +451,7 @@ class MainActivity:Activity(){
   content.addView(card,LinearLayout.LayoutParams(-1,-2).apply{bottomMargin=dp(9)})
  }
  private fun premiumHero(title:String,subtitle:String,primary:String,secondary:String){
-  val activePalette=prefs.getString("palette","Ivory Forest")?:"Ivory Forest"
+  val activePalette=prefs.getString("palette","Slate & ink blue")?:"Slate & ink blue"
   val themePrimary=paletteAccent(activePalette)
   val themeSecondary=paletteSecondary(activePalette)
   val heroStart=blend(themePrimary,themeSecondary,0.18f)
@@ -806,7 +806,7 @@ private fun startFullScan(token:String?=null){
     val cx=width/2f;val cy=height*0.79f;val radius=minOf(width*0.36f,dp(112).toFloat())
     arc.set(cx-radius,cy-radius,cx+radius,cy+radius)
     paint.style=android.graphics.Paint.Style.STROKE;paint.strokeWidth=dp(17).toFloat();paint.strokeCap=android.graphics.Paint.Cap.ROUND
-    val selectedPalette=prefs.getString("palette","Ivory Forest") ?: "Ivory Forest"
+    val selectedPalette=prefs.getString("palette","Slate & ink blue") ?: "Slate & ink blue"
     val gaugeColors=paletteSpec(selectedPalette).colors(dark)
     val dialFill=gaugeColors.primary
     val dialTrack=gaugeColors.accentTint
@@ -1269,7 +1269,7 @@ private fun homeStockSearch(){
   val unavailable=stocks.size-eligible.size
   distributionCard("TREND DISTRIBUTION",classified.size,listOf(
    Triple("Bullish",bullish.size,positive()),Triple("Bearish",bearish.size,negative()),Triple("Mixed",mixed.size,muted()),
-   Triple("Golden Cross",golden.size,paletteAccent(prefs.getString("palette","Ivory Forest")?:"Ivory Forest")),
+   Triple("Golden Cross",golden.size,paletteAccent(prefs.getString("palette","Slate & ink blue")?:"Slate & ink blue")),
    Triple("Death Cross",death.size,blend(negative(),muted(),0.38f))
   ))
 
@@ -4135,7 +4135,7 @@ private fun homeStockSearch(){
    val hasPendingCheckpoint=prefs.getStringSet(resumeKey,emptySet())?.isNotEmpty()==true
    if(!patternLoading&&constituents.isNotEmpty()&&TokenVault.read(this).orEmpty().isNotBlank()&&(!cached||hasPendingCheckpoint)){patternScanButton?.performClick()}
   }
-  val patternPalette=prefs.getString("palette","Ivory Forest")?:"Ivory Forest"
+  val patternPalette=prefs.getString("palette","Slate & ink blue")?:"Slate & ink blue"
   val patternPrimary=paletteAccent(patternPalette)
   val patternSecondary=paletteSecondary(patternPalette)
   val patternGradientStart=blend(patternPrimary,patternSecondary,0.18f)
@@ -4604,10 +4604,10 @@ private fun fetch(tok:String,key:String):Stock{
   if(Build.VERSION.SDK_INT>=26)window.decorView.systemUiVisibility=if(dark)0 else (View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR or View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR)
  }
  private fun theme(){
-  heading("Appearance","18 coordinated colour palettes with individually tuned Light and Dark variants.")
+  heading("Appearance")
   val current=prefs.getString("palette",AppPalettes.default.name)?:AppPalettes.default.name
   val paletteNames=AppPalettes.all.map{it.name}
-  card("Ivory Forest · Default","A warm ivory canvas with deep forest-green accents. Select any palette below; your choice is saved on this device.")
+  card("Slate & ink blue · Default","A deep slate canvas with cool ink-blue accents. Select any palette below; your choice is saved on this device.")
   settingsRow("Colour Theme",current){
    themedDialog().setTitle("Choose colour palette")
     .setSingleChoiceItems(paletteNames.toTypedArray(),paletteNames.indexOf(current).coerceAtLeast(0)){d,w->
