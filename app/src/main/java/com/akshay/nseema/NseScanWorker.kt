@@ -77,6 +77,28 @@ internal fun deduplicateNseIndexInstruments(all: JSONArray): JSONArray {
     return JSONArray().apply { byKey.values.forEach { put(it) } }
 }
 
+/**
+ * Reject exchange-traded funds from company-equity universes. Upstox can expose
+ * ETF units in the NSE cash segment, so segment/type checks alone are not enough.
+ * Use descriptive instrument-master fields and common ETF naming conventions;
+ * do not reject ordinary operating companies merely because their names contain
+ * the letters "ETF".
+ */
+internal fun isNseEtfInstrument(item: JSONObject): Boolean {
+    val type = item.optString("instrument_type").trim().uppercase()
+    if (type == "ETF") return true
+    val symbol = item.optString("trading_symbol").trim().uppercase()
+    val name = listOf(item.optString("name"), item.optString("short_name"))
+        .joinToString(" ").uppercase()
+    val description = listOf(name, item.optString("instrument_type").uppercase()).joinToString(" ")
+    if (description.contains("EXCHANGE TRADED FUND") ||
+        description.contains("EXCHANGE-TRADED FUND") ||
+        Regex("\\bETF\\b").containsMatchIn(description)) return true
+    // Common Indian ETF unit naming convention (e.g. NIFTYBEES, GOLDBEES).
+    if (Regex("^[A-Z0-9]+BEES$").matches(symbol)) return true
+    return false
+}
+
 internal fun deduplicateNseEquityInstruments(all: JSONArray, wanted: Set<String>?): JSONArray {
     val bySymbol = linkedMapOf<String, JSONObject>()
     val wantedSymbols = wanted?.map { it.trim().uppercase() }?.toSet()
@@ -85,7 +107,8 @@ internal fun deduplicateNseEquityInstruments(all: JSONArray, wanted: Set<String>
         val type = item.optString("instrument_type")
         val symbol = item.optString("trading_symbol").trim().uppercase()
         if (item.optString("segment") != "NSE_EQ" || (type != "EQ" && type != "BE") ||
-            symbol.isBlank() || (wantedSymbols != null && symbol !in wantedSymbols)) continue
+            isNseEtfInstrument(item) || symbol.isBlank() ||
+            (wantedSymbols != null && symbol !in wantedSymbols)) continue
         val existing = bySymbol[symbol]
         if (existing == null || (existing.optString("instrument_type") == "BE" && type == "EQ")) {
             bySymbol[symbol] = item
