@@ -133,6 +133,56 @@ class PatternTimeframeRulesTest {
         assertFalse(PatternTimeframeRules.isCompletedRow("2026-12-17T15:00:00+05:30", "1 Hour", beforeClose))
     }
 
+    @Test fun officialNseHolidayCalendarControlsTradingDaysAndWeeklyClose() {
+        PatternTimeframeRules.clearMarketCalendarForTests()
+        val calendar = org.json.JSONObject("""{
+          "status":"success",
+          "data":[
+            {"date":"2026-12-25","holiday_type":"TRADING_HOLIDAY",
+             "closed_exchanges":["NSE"],"open_exchanges":[]},
+            {"date":"2026-12-31","holiday_type":"SPECIAL_TIMING",
+             "closed_exchanges":[],"open_exchanges":[
+               {"exchange":"NSE","start_time":1767167100000,"end_time":1767180600000}
+             ]}
+          ]
+        }""")
+        assertTrue(PatternTimeframeRules.installMarketCalendar(calendar))
+        assertFalse(PatternTimeframeRules.isNseTradingDay(LocalDate.of(2026, 12, 25)))
+        assertTrue(PatternTimeframeRules.isNseTradingDay(LocalDate.of(2026, 12, 24)))
+        assertEquals(null, PatternTimeframeRules.activeCandleStartMillis(
+            "Daily", OffsetDateTime.parse("2026-12-25T11:00:00+05:30")
+        ))
+        assertFalse(PatternTimeframeRules.isCompletedRow(
+            "2026-12-21", "Weekly", OffsetDateTime.parse("2026-12-24T15:29:59+05:30")
+        ))
+        assertTrue(PatternTimeframeRules.isCompletedRow(
+            "2026-12-21", "Weekly", OffsetDateTime.parse("2026-12-24T15:30:00+05:30")
+        ))
+    }
+
+    @Test fun specialNseSessionCloseControlsDailyAndMonthlyCompletion() {
+        PatternTimeframeRules.clearMarketCalendarForTests()
+        val calendar = org.json.JSONObject("""{
+          "status":"success",
+          "data":[
+            {"date":"2026-12-31","holiday_type":"SPECIAL_TIMING",
+             "closed_exchanges":[],"open_exchanges":[
+               {"exchange":"NSE","start_time":1767167100000,"end_time":1767180600000}
+             ]}
+          ]
+        }""")
+        assertTrue(PatternTimeframeRules.installMarketCalendar(calendar))
+        assertFalse(PatternTimeframeRules.isCompletedRow(
+            "2026-12-31", "Daily", OffsetDateTime.parse("2026-12-31T12:59:59+05:30")
+        ))
+        assertTrue(PatternTimeframeRules.isCompletedRow(
+            "2026-12-31", "Daily", OffsetDateTime.parse("2026-12-31T13:00:00+05:30")
+        ))
+        assertTrue(PatternTimeframeRules.isCompletedRow(
+            "2026-12-01", "Monthly", OffsetDateTime.parse("2026-12-31T13:00:00+05:30")
+        ))
+    }
+
     @Test fun dailyWeeklyAndMonthlyBarsMustHaveFullyElapsed() {
         assertTrue(PatternTimeframeRules.isCompletedRow("2026-12-16", "Daily", now))
         assertFalse(PatternTimeframeRules.isCompletedRow("2026-12-17", "Daily", now))
