@@ -599,7 +599,7 @@ private fun patternCacheKey(universe:String=patternUniverse,tf:String=patternTim
  private fun savePatternResults(){savePatternResultsFor(patternUniverse,patternTimeframe,patternSetups,patternCandidates,patternStatus)}
  private fun savePatternResultsFor(universe:String,tf:String,setupsList:List<PatternTradeSetup>,candidateList:List<Pair<String,String>>,status:String){
   val setups=org.json.JSONArray()
-  deduplicatePatternSetups(setupsList).forEach{p->setups.put(JSONObject().put("symbol",p.symbol).put("pattern",p.pattern).put("direction",p.direction).put("status",p.status).put("entry",p.entry?:JSONObject.NULL).put("stop",p.stop).put("target",p.target).put("upside_pct",p.upsidePct?:JSONObject.NULL).put("risk_reward",p.riskReward?:JSONObject.NULL).put("note",p.note).put("quality_score",p.qualityScore).put("neckline",p.neckline).put("ltp",p.ltp?:JSONObject.NULL).put("atr",p.atr).put("invalidation_level",p.invalidationLevel).put("candle_confirmed_status",p.candleConfirmedStatus?:JSONObject.NULL).put("tentative_target",p.tentativeTarget).put("confirmation_volume",p.confirmationVolume).put("confirmation_average_volume_20",p.confirmationAverageVolume20).put("confirmation_relative_volume",p.confirmationRelativeVolume).put("target_lifecycle_status",p.targetLifecycleStatus).put("saved_geometry",p.savedGeometry).put("signal_timestamp",p.signalTimestamp).put("state_timestamp",p.stateTimestamp))}
+  deduplicatePatternSetups(setupsList).forEach{p->setups.put(JSONObject().put("symbol",p.symbol).put("pattern",p.pattern).put("direction",p.direction).put("status",p.status).put("entry",p.entry?:JSONObject.NULL).put("stop",p.stop).put("target",p.target).put("upside_pct",p.upsidePct?:JSONObject.NULL).put("risk_reward",p.riskReward?:JSONObject.NULL).put("note",p.note).put("quality_score",p.qualityScore).put("neckline",p.neckline).put("ltp",p.ltp?:JSONObject.NULL).put("atr",p.atr).put("invalidation_level",p.invalidationLevel).put("candle_confirmed_status",p.candleConfirmedStatus?:JSONObject.NULL).put("tentative_target",p.tentativeTarget).put("confirmation_volume",p.confirmationVolume).put("confirmation_average_volume_20",p.confirmationAverageVolume20).put("confirmation_relative_volume",p.confirmationRelativeVolume).put("target_lifecycle_status",p.targetLifecycleStatus).put("saved_geometry",p.savedGeometry).put("signal_timestamp",p.signalTimestamp).put("state_timestamp",p.stateTimestamp).put("signal_age_candles",p.signalAgeCandles))}
   val candidates=org.json.JSONArray()
   candidateList.forEach{item->candidates.put(org.json.JSONArray().put(item.first).put(item.second))}
   patternDataUpdatedAt=System.currentTimeMillis()
@@ -623,7 +623,7 @@ private fun patternCacheKey(universe:String=patternUniverse,tf:String=patternTim
     PatternTradeSetup(o.optString("symbol"),o.optString("pattern"),migratedDirection,migratedStatus,
      if(o.isNull("entry"))null else o.optDouble("entry"),o.optDouble("stop"),o.optDouble("target"),
      if(o.isNull("upside_pct"))null else o.optDouble("upside_pct"),
-     if(o.isNull("risk_reward"))null else o.optDouble("risk_reward"),o.optString("note"),o.optInt("quality_score",0),o.optDouble("neckline",0.0),if(o.isNull("ltp"))null else o.optDouble("ltp"),o.optDouble("atr",0.0),o.optDouble("invalidation_level",0.0),o.optString("candle_confirmed_status").takeIf{it=="Breakout"||it=="Breakdown"}?:savedStatus.takeIf{it=="Breakout"||it=="Breakdown"},o.optDouble("tentative_target",0.0),o.optDouble("confirmation_volume",0.0),o.optDouble("confirmation_average_volume_20",0.0),o.optDouble("confirmation_relative_volume",0.0),o.optString("target_lifecycle_status").takeIf{it in setOf("ACHIEVED","ACTIVE","TENTATIVE")}?:if(savedStatus=="Breakout"||savedStatus=="Breakdown")"ACTIVE" else "TENTATIVE",o.optString("saved_geometry",""),o.optLong("signal_timestamp",0L),o.optLong("state_timestamp",o.optLong("signal_timestamp",0L)))
+     if(o.isNull("risk_reward"))null else o.optDouble("risk_reward"),o.optString("note"),o.optInt("quality_score",0),o.optDouble("neckline",0.0),if(o.isNull("ltp"))null else o.optDouble("ltp"),o.optDouble("atr",0.0),o.optDouble("invalidation_level",0.0),o.optString("candle_confirmed_status").takeIf{it=="Breakout"||it=="Breakdown"}?:savedStatus.takeIf{it=="Breakout"||it=="Breakdown"},o.optDouble("tentative_target",0.0),o.optDouble("confirmation_volume",0.0),o.optDouble("confirmation_average_volume_20",0.0),o.optDouble("confirmation_relative_volume",0.0),o.optString("target_lifecycle_status").takeIf{it in setOf("ACHIEVED","ACTIVE","TENTATIVE")}?:if(savedStatus=="Breakout"||savedStatus=="Breakdown")"ACTIVE" else "TENTATIVE",o.optString("saved_geometry",""),o.optLong("signal_timestamp",0L),o.optLong("state_timestamp",o.optLong("signal_timestamp",0L)),o.optInt("signal_age_candles",-1))
    })
    val candidates=saved.optJSONArray("candidates")?:org.json.JSONArray()
    patternCandidates=(0 until candidates.length()).mapNotNull{i->candidates.optJSONArray(i)?.let{it.optString(0) to it.optString(1)}}
@@ -2251,27 +2251,15 @@ private fun homeStockSearch(){
   content.addView(btn("Run 5-year EMA backtest"){runHistoricalBacktest(s)}.apply{layoutParams=LinearLayout.LayoutParams(-1,dp(42)).also{it.topMargin=dp(2);it.bottomMargin=dp(14)}})
   // Saved-stock watchlist removed; market scanning feeds the main tabs.
  }
- private fun patternSignalAgeCandles(setup:PatternTradeSetup,tf:String,now:Long=System.currentTimeMillis()):Int?{
-  val signal=setup.signalTimestamp
-  if(signal<=0L||now<signal)return null
-  val elapsed=now-signal
-  val minutes=when(tf.lowercase(Locale.US)){
-   "30m"->30L;"1h"->60L;"2h"->120L;"4h"->240L
-   "daily"->null;"weekly"->null
-   else->1440L
-  }
-  if(tf.equals("Weekly",true))return (elapsed/(7L*24*60*60*1000)).toInt()
-  if(tf.equals("Daily",true)){
-   val start=java.time.Instant.ofEpochMilli(signal).atZone(java.time.ZoneId.of("Asia/Kolkata")).toLocalDate()
-   val end=java.time.Instant.ofEpochMilli(now).atZone(java.time.ZoneId.of("Asia/Kolkata")).toLocalDate()
-   var day=start;var count=0
-   while(day.isBefore(end)&&count<10000){day=day.plusDays(1);if(day.dayOfWeek.value<=5)count++}
-   return count
-  }
-  val duration=(minutes?:1440L)*60L*1000L
-  return (elapsed/duration).toInt()
+ private fun patternSignalAgeCandles(setup:PatternTradeSetup):Int? =
+  setup.signalAgeCandles.takeIf{it>=0}
+ private fun completedCandleAge(signalTimestamp:Long,candles:List<ChartPatternEngine.Candle>):Int{
+  if(signalTimestamp<=0L||candles.isEmpty())return -1
+  val signalIndex=candles.indexOfFirst{it.timestamp>=signalTimestamp}
+  if(signalIndex<0)return -1
+  return (candles.lastIndex-signalIndex).coerceAtLeast(0)
  }
- private data class PatternTradeSetup(val symbol:String,val pattern:String,val direction:String,val status:String,val entry:Double?,val stop:Double,val target:Double,val upsidePct:Double?,val riskReward:Double?,val note:String,val qualityScore:Int=0,val neckline:Double=0.0,val ltp:Double?=null,val atr:Double=0.0,val invalidationLevel:Double=0.0,val candleConfirmedStatus:String?=null,val tentativeTarget:Double=0.0,val confirmationVolume:Double=0.0,val confirmationAverageVolume20:Double=0.0,val confirmationRelativeVolume:Double=0.0,val targetLifecycleStatus:String="TENTATIVE",val savedGeometry:String="",val signalTimestamp:Long=0L,val stateTimestamp:Long=signalTimestamp)
+ private data class PatternTradeSetup(val symbol:String,val pattern:String,val direction:String,val status:String,val entry:Double?,val stop:Double,val target:Double,val upsidePct:Double?,val riskReward:Double?,val note:String,val qualityScore:Int=0,val neckline:Double=0.0,val ltp:Double?=null,val atr:Double=0.0,val invalidationLevel:Double=0.0,val candleConfirmedStatus:String?=null,val tentativeTarget:Double=0.0,val confirmationVolume:Double=0.0,val confirmationAverageVolume20:Double=0.0,val confirmationRelativeVolume:Double=0.0,val targetLifecycleStatus:String="TENTATIVE",val savedGeometry:String="",val signalTimestamp:Long=0L,val stateTimestamp:Long=signalTimestamp,val signalAgeCandles:Int=-1)
  private data class AtrSwingPoint(val index:Int,val price:Double,val isHigh:Boolean,val atr:Double)
  private fun atrBasedPatternSwings(rows:List<org.json.JSONArray>,lookback:Int=80):List<AtrSwingPoint>{
   data class Bar(val high:Double,val low:Double,val close:Double)
@@ -3952,7 +3940,8 @@ private fun homeStockSearch(){
          null,0.0,0.0,null,null,
          "Candlestick intelligence · "+candlePattern.context+" · Confidence "+candlePattern.confidence+"/100. This is descriptive analysis, not an automatic trade recommendation.",
          candlePattern.confidence,0.0,candleBatch.candles.lastOrNull()?.close,0.0,0.0,
-         signalTimestamp=candlePattern.detectedTimestamp,stateTimestamp=candlePattern.detectedTimestamp))
+         signalTimestamp=candlePattern.detectedTimestamp,stateTimestamp=candlePattern.detectedTimestamp,
+         signalAgeCandles=completedCandleAge(candlePattern.detectedTimestamp,candleBatch.candles)))
        }
        analytical.forEach{result->
         val d=result.detection
@@ -4043,7 +4032,8 @@ private fun homeStockSearch(){
          candleBatch.candles,measuredMoveTarget)
         setups.add(PatternTradeSetup(stock.symbol,patternName,direction,status,null,0.0,0.0,null,null,context,d.qualityScore,boundary,result.ltp,d.atr,
          if(d.direction==ChartPatternEngine.Direction.BULLISH)d.lowerBoundary else if(d.direction==ChartPatternEngine.Direction.BEARISH)d.upperBoundary else 0.0,if(confirmedBreak)status else null,
-         measuredMoveTarget,confirmationVolume,if(confirmedBreak)averageConfirmationVolume else 0.0,confirmationRvol,targetLifecycleStatus,encodePatternGeometry(d,candleBatch.candles),d.swingPoints.maxOfOrNull{p->candleBatch.candles.getOrNull(p.confirmedIndex)?.timestamp?:0L}?:d.startTimestamp,stateTimestamp=d.detectedTimestamp))
+         measuredMoveTarget,confirmationVolume,if(confirmedBreak)averageConfirmationVolume else 0.0,confirmationRvol,targetLifecycleStatus,encodePatternGeometry(d,candleBatch.candles),d.detectedTimestamp,stateTimestamp=d.detectedTimestamp,
+         signalAgeCandles=completedCandleAge(d.detectedTimestamp,candleBatch.candles)))
        }
        // Run a second, isolated detector pass on the still-forming candle.
        // Provisional results are explicitly labelled and never enter simulation
@@ -4264,7 +4254,7 @@ private fun homeStockSearch(){
   ageBox.addView(agePresets)
   val ageLp=LinearLayout.LayoutParams(-1,-2);ageLp.bottomMargin=dp(9);content.addView(ageBox,ageLp)
   val qualityFilteredSetups=patternSetups.filter{it.qualityScore in qualityMin..qualityMax}
-  val qualityAndAgeFilteredSetups=if(ageLimit==0)qualityFilteredSetups else qualityFilteredSetups.filter{setup->patternSignalAgeCandles(setup,patternTimeframe)?.let{it<=ageLimit}?:false}
+  val qualityAndAgeFilteredSetups=if(ageLimit==0)qualityFilteredSetups else qualityFilteredSetups.filter{setup->patternSignalAgeCandles(setup)?.let{it<=ageLimit}?:false}
   val signalTabs=LinearLayout(this).apply{orientation=0;gravity=Gravity.CENTER_VERTICAL}
   val signalLabels=listOf("Confirmed\nBreakouts","Ready to\nBreak Out","Confirmed\nBreakdowns","Ready to\nBreak Down")
   val signalKeys=listOf("Breakout","Ready to Break Out","Breakdown","Ready to Break Down")
