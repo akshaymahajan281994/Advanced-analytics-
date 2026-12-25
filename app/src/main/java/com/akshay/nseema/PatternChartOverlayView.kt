@@ -637,8 +637,7 @@ internal class PatternChartOverlayView(
             ChartPatternEngine.PatternType.BEARISH_PENNANT -> {
                 // Boundary fits below carry the geometry; avoid a second zig-zag
                 // that competes visually with the actual channel/wedge structure.
-                drawSwings(patternHighs.takeLast(4), blue, connect=false)
-                drawSwings(patternLows.takeLast(4), amber, connect=false)
+                drawFormation()
             }
             else -> {
                 val ordered = detection.swingPoints.sortedBy { it.index }

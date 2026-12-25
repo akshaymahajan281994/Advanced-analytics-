@@ -449,7 +449,7 @@ internal object ChartPatternEngine {
         val end = bars.lastIndex
         for (i in 0 until highs.size - 2) {
             val left = highs[i]
-            for (j in i + 2 until highs.size) {
+            for (j in i + 1 until highs.size) {
                 val right = highs[j]
                 val span = right.index - left.index
                 if (span !in 18..100) continue
@@ -486,7 +486,7 @@ internal object ChartPatternEngine {
         }
         for (i in 0 until lows.size - 2) {
             val left = lows[i]
-            for (j in i + 2 until lows.size) {
+            for (j in i + 1 until lows.size) {
                 val right = lows[j]
                 val span = right.index - left.index
                 if (span !in 18..100) continue
@@ -541,7 +541,7 @@ internal object ChartPatternEngine {
         val priorMove=(bars[start].close-bars[trendStart].close)/bars[trendStart].close
         if (priorMove>0.025) {
             out += Candidate(PatternType.BROADENING_TOP, Direction.BEARISH, start, end,
-                upper.at(end), lower.at(end), null, points)
+                upper.at(end), lower.at(end), null, points, upper.slope, lower.slope)
         } else if (priorMove< -0.025) {
             out += Candidate(PatternType.BROADENING_BOTTOM, Direction.BULLISH, start, end,
                 upper.at(end), lower.at(end), null, points)
@@ -668,12 +668,12 @@ internal object ChartPatternEngine {
                         upper.rSquared+lower.rSquared+(1.0-endWidth/startWidth)+length*0.01)
                 }
             }
-            val best = fits.maxWithOrNull(compareBy<WedgeFit>{it.score}.thenBy{it.end})
+            val best = fits.maxWithOrNull(compareBy<WedgeFit>{it.end}.thenBy{it.score})
             if (best != null) {
                 val rising = best.upper.slope > 0.0
                 out += Candidate(if(rising) PatternType.RISING_WEDGE else PatternType.FALLING_WEDGE,
                     if(rising) Direction.BEARISH else Direction.BULLISH,
-                    best.start,best.end,best.upper.at(best.end),best.lower.at(best.end),null,best.ordered)
+                    best.start,best.end,best.upper.at(best.end),best.lower.at(best.end),null,best.ordered,best.upper.slope,best.lower.slope)
             }
         }
 
@@ -692,9 +692,9 @@ internal object ChartPatternEngine {
                     lows.all{abs(it.price-lower.at(it.index))<=max(atr*0.65,it.price*0.004)}
                 if(stableWidth && parallel && residuals && upper.at(end)>lower.at(end)) {
                     if(upper.slope>0.0 && lower.slope>0.0)
-                        out+=Candidate(PatternType.RISING_CHANNEL,Direction.BULLISH,start,end,upper.at(end),lower.at(end),null,points)
+                        out+=Candidate(PatternType.RISING_CHANNEL,Direction.BULLISH,start,end,upper.at(end),lower.at(end),null,points,upper.slope,lower.slope)
                     else if(upper.slope<0.0 && lower.slope<0.0)
-                        out+=Candidate(PatternType.FALLING_CHANNEL,Direction.BEARISH,start,end,upper.at(end),lower.at(end),null,points)
+                        out+=Candidate(PatternType.FALLING_CHANNEL,Direction.BEARISH,start,end,upper.at(end),lower.at(end),null,points,upper.slope,lower.slope)
                 }
             }
         }
@@ -969,7 +969,9 @@ internal object ChartPatternEngine {
                 if (baseDwell<max(2,baseBars.size/3)) return false
                 val cupCloses=bars.subList(left.index,right.index+1).map{it.close}
                 if(!hasRoundedCupContour(cupCloses,base.price,depth,bullish)) return false
-                val handle=bars.drop(right.index+1)
+                val firstRimBreak=(right.index+1 until bars.size).firstOrNull { i -> if(bullish) bars[i].close>rim else bars[i].close<rim }
+                val handleEnd=firstRimBreak?.minus(1)?:bars.lastIndex
+                val handle=if(handleEnd>right.index)bars.subList(right.index+1,handleEnd+1) else emptyList()
                 val minHandle=max(3,(right.index-left.index)*8/100)
                 val maxHandle=max(minHandle,(right.index-left.index)*45/100)
                 if(handle.size !in minHandle..maxHandle) return false
@@ -1010,13 +1012,15 @@ internal object ChartPatternEngine {
             PatternType.RISING_CHANNEL, PatternType.FALLING_CHANNEL -> {
                 val highs=s.filter{it.isHigh}; val lows=s.filter{!it.isHigh}
                 if(highs.size<2 || lows.size<2) return false
-                val up=fitLine(highs); val down=fitLine(lows)
-                val upperFlat=abs(up.slope)*span<=atr*0.8
-                val lowerFlat=abs(down.slope)*span<=atr*0.8
+                val up=LineFit(c.upperSlope,c.upper-c.upperSlope*c.end,1.0)
+                val down=LineFit(c.lowerSlope,c.lower-c.lowerSlope*c.end,1.0)
+                val upperFlat=abs(c.upperSlope)*span<=atr*0.8
+                val lowerFlat=abs(c.lowerSlope)*span<=atr*0.8
                 val upperAtStart=up.at(c.start); val lowerAtStart=down.at(c.start)
-                val upperAtEnd=up.at(c.end); val lowerAtEnd=down.at(c.end)
-                if(highs.any{abs(it.price-up.at(it.index))>tol} ||
-                    lows.any{abs(it.price-down.at(it.index))>tol}) return false
+                val upperAtEnd=c.upper; val lowerAtEnd=c.lower
+                val geometryTolerance=max(atr*0.05,bars.last().close*0.0005)
+                if(highs.any{abs(it.price-up.at(it.index))>geometryTolerance} ||
+                    lows.any{abs(it.price-down.at(it.index))>geometryTolerance}) return false
                 when(c.type) {
                     PatternType.ASCENDING_TRIANGLE -> upperFlat && down.slope*span>atr*0.8
                     PatternType.DESCENDING_TRIANGLE -> lowerFlat && up.slope*span< -atr*0.8

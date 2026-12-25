@@ -3755,7 +3755,8 @@ private fun homeStockSearch(){
         setups.add(PatternTradeSetup(stock.symbol,"Candlestick · "+label,direction,"Detected",
          null,0.0,0.0,null,null,
          "Independent candlestick observation · Latest completed candle · Not a chart formation or trade recommendation.",
-         45,0.0,candleBatch.candles.lastOrNull()?.close,0.0,0.0))
+         45,0.0,candleBatch.candles.lastOrNull()?.close,0.0,0.0,
+         signalTimestamp=candleBatch.candles.lastOrNull()?.timestamp?:0L))
        }
        analytical.forEach{result->
         val d=result.detection
@@ -3776,7 +3777,7 @@ private fun homeStockSearch(){
          ChartPatternEngine.Status.BREAKDOWN->"Breakdown"
          ChartPatternEngine.Status.READY_TO_BREAK_OUT->"Ready to Break Out"
          ChartPatternEngine.Status.READY_TO_BREAK_DOWN->"Ready to Break Down"
-         ChartPatternEngine.Status.INVALIDATED->"Negated"
+         ChartPatternEngine.Status.FAILED_BREAKOUT,ChartPatternEngine.Status.FAILED_BREAKDOWN,ChartPatternEngine.Status.INVALIDATED->"Negated"
          else->"Detected"
         }
         val patternName=d.pattern.name.lowercase(Locale.US).split('_').joinToString(" "){it.replaceFirstChar{ch->ch.uppercase()}}
@@ -4021,6 +4022,7 @@ private fun homeStockSearch(){
    val name=LinearLayout(this).apply{orientation=1;setPadding(dp(9),0,dp(5),0)}
    name.addView(txt(symbol,15f,ink(),true))
    name.addView(txt(pattern,11f,muted()).apply{maxLines=1;ellipsize=android.text.TextUtils.TruncateAt.END})
+   matchingSetup?.signalTimestamp?.takeIf{it>0L}?.let{stamp->name.addView(txt("Signal · "+java.text.SimpleDateFormat("dd MMM yyyy",Locale.US).format(java.util.Date(stamp)),9f,muted()))}
    top.addView(name,LinearLayout.LayoutParams(0,-2,1f))
    top.addView(txt("CHART",8f,accent,true).apply{
     setPadding(dp(5),dp(7),dp(7),dp(7));contentDescription="Open completed-candle chart with pattern overlays"
@@ -4077,7 +4079,7 @@ private fun homeStockSearch(){
   signalKeys.forEach{status->
    if(patternSignalFilter!="All signals"&&!patternSignalFilter.equals(status,true))return@forEach
    heading(status,statusDescriptions[status]?: "Analytical chart-pattern status.")
-   val matches=patternSetups.filter{it.status.equals(status,true)&&(!(status=="Breakout"||status=="Breakdown")||it.targetLifecycleStatus!="ACHIEVED")}.sortedBy{it.symbol}
+   val matches=patternSetups.filter{!it.pattern.startsWith("Candlestick ·",true)&&it.status.equals(status,true)&&(!(status=="Breakout"||status=="Breakdown")||it.targetLifecycleStatus!="ACHIEVED")}.sortedWith(compareByDescending<PatternTradeSetup>{it.signalTimestamp}.thenByDescending{it.qualityScore})
    if(matches.isEmpty())patternEmpty("No stocks in this status","No detections currently match this status for the selected index and timeframe.")
    else matches.take(100).forEach{setup->
     val bullish=setup.direction.equals("Bullish",true)
@@ -4085,7 +4087,7 @@ private fun homeStockSearch(){
    }
   }
   if(patternSignalFilter=="All signals"){
-   val achieved=patternSetups.filter{(it.status=="Breakout"||it.status=="Breakdown")&&it.targetLifecycleStatus=="ACHIEVED"}.sortedBy{it.symbol}
+   val achieved=patternSetups.filter{!it.pattern.startsWith("Candlestick ·",true)&&(it.status=="Breakout"||it.status=="Breakdown")&&it.targetLifecycleStatus=="ACHIEVED"}.sortedWith(compareByDescending<PatternTradeSetup>{it.signalTimestamp}.thenByDescending{it.qualityScore})
    if(achieved.isNotEmpty()){
     heading("Achieved Targets","Completed measured-move targets · retained for historical review, excluded from active breakout/breakdown lists and active signal counts.")
     achieved.take(200).forEach{setup->
@@ -4093,7 +4095,7 @@ private fun homeStockSearch(){
       setup.ltp?:0.0,setup.neckline,0.0,setup.invalidationLevel,Double.NaN,Double.NaN,setup.status,setup)
     }
    }
-   val negated=patternSetups.filter{it.status=="Negated"}.sortedByDescending{it.qualityScore}
+   val negated=patternSetups.filter{!it.pattern.startsWith("Candlestick ·",true)&&it.status=="Negated"}.sortedWith(compareByDescending<PatternTradeSetup>{it.signalTimestamp}.thenByDescending{it.qualityScore})
    if(negated.isNotEmpty()){
     heading("Failed / Negated Patterns","A previously confirmed breakout or breakdown that a later completed candle closed back through its neckline. Retained for review, excluded from active signal counts.")
     negated.take(100).forEach{setup->
@@ -4101,7 +4103,7 @@ private fun homeStockSearch(){
       setup.ltp?:0.0,setup.neckline,0.0,setup.invalidationLevel,Double.NaN,Double.NaN,"Negated",setup)
     }
    }
-   val detected=patternSetups.filter{it.status=="Detected"}.sortedByDescending{it.qualityScore}
+   val detected=patternSetups.filter{!it.pattern.startsWith("Candlestick ·",true)&&it.status=="Detected"}.sortedWith(compareByDescending<PatternTradeSetup>{it.signalTimestamp}.thenByDescending{it.qualityScore})
    if(detected.isNotEmpty()||patternCandidates.isNotEmpty()){
     heading("Detected · Not Yet Classified","All currently valid formations, including those outside the 1% readiness band. Ready and confirmed signals remain separate. Quality is a structure score, not breakout probability.")
     detected.take(200).forEach{setup->
@@ -4141,7 +4143,20 @@ private fun homeStockSearch(){
     }
    }
   }
-
+  val candleObservations=patternSetups.filter{it.pattern.startsWith("Candlestick ·",true)}
+   .sortedWith(compareByDescending<PatternTradeSetup>{it.signalTimestamp}.thenByDescending{it.qualityScore})
+  if(candleObservations.isNotEmpty()){
+   heading("Candlestick Observations","Independent latest-completed-candle signals; descriptive only, not chart formations or trade entries.")
+   candleObservations.take(200).forEach{setup->
+    val row=LinearLayout(this).apply{orientation=0;gravity=Gravity.CENTER_VERTICAL;setPadding(dp(12),dp(10),dp(10),dp(10));background=glassPanel(panel(),12)}
+    val copy=LinearLayout(this).apply{orientation=1}
+    copy.addView(txt(setup.symbol+" · "+setup.pattern.removePrefix("Candlestick ·").trim(),12f,ink(),true))
+    val date=setup.signalTimestamp.takeIf{it>0L}?.let{java.text.SimpleDateFormat("dd MMM yyyy",Locale.US).format(java.util.Date(it))}?:"Latest completed candle"
+    copy.addView(txt(setup.direction+" · "+date,9f,muted()))
+    row.addView(copy,LinearLayout.LayoutParams(0,-2,1f));row.addView(txt("OBSERVATION",8f,accent,true))
+    content.addView(row,LinearLayout.LayoutParams(-1,-2).apply{bottomMargin=dp(6)})
+   }
+  }
 
   }
  private fun stocksForUniverse(universe:String,unit:String):List<Stock>{

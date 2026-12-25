@@ -149,6 +149,8 @@ internal object PatternScanAdapter {
     internal fun applyLiveLifecycle(detection: ChartPatternEngine.Detection, livePrice: Double): ChartPatternEngine.Detection {
         if (!livePrice.isFinite() || livePrice <= 0.0 ||
             detection.status in setOf(
+                ChartPatternEngine.Status.BREAKOUT,
+                ChartPatternEngine.Status.BREAKDOWN,
                 ChartPatternEngine.Status.FAILED_BREAKOUT,
                 ChartPatternEngine.Status.FAILED_BREAKDOWN,
                 ChartPatternEngine.Status.INVALIDATED
@@ -177,6 +179,29 @@ internal object PatternScanAdapter {
                 else -> detection.proximityLabel
             }
         )
+    }
+
+    // Compatibility overload retained for existing callers and regression tests.
+    fun confirmationVolumeStats(
+        candles: List<ChartPatternEngine.Candle>,
+        formationEndIndex: Int,
+        direction: ChartPatternEngine.Direction,
+        boundary: Double,
+        status: ChartPatternEngine.Status
+    ): ConfirmationVolumeStats {
+        if (formationEndIndex !in candles.indices) return ConfirmationVolumeStats()
+        val last = candles.last()
+        val detection = ChartPatternEngine.Detection(
+            pattern = ChartPatternEngine.PatternType.RECTANGLE, direction = direction, status = status,
+            startIndex = 0, endIndex = formationEndIndex,
+            startTimestamp = candles.first().timestamp, detectedTimestamp = last.timestamp,
+            upperBoundary = if (direction == ChartPatternEngine.Direction.BULLISH) boundary else boundary + 1.0,
+            lowerBoundary = if (direction == ChartPatternEngine.Direction.BEARISH) boundary else boundary - 1.0,
+            neckline = boundary, latestClose = last.close, atr = 1.0,
+            upperDistancePct = 0.0, lowerDistancePct = 0.0, upperDistanceAtr = 0.0,
+            lowerDistanceAtr = 0.0, proximityLabel = "", volumeRatio = null, swingPoints = emptyList()
+        )
+        return confirmationVolumeStats(candles, detection)
     }
 
     fun detectCandlestick(batch: CandleBatch): List<CandlestickPatternEngine.Detection> {
