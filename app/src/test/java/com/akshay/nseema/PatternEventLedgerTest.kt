@@ -106,6 +106,7 @@ class PatternEventLedgerTest {
         events = PatternEventLedger.append(events, snapshot(4, 106.0))
         assertEquals(2, events.count { it.type == PatternEventLedger.EventType.CONFIRMED_BREAKOUT })
         assertEquals(1, events.count { it.type == PatternEventLedger.EventType.FAILED_BREAKOUT })
+        assertEquals(2, events.count { it.type == PatternEventLedger.EventType.INTRABAR_UPPER_CROSS })
     }
 
     @Test fun invalidationAndExpiryAreExplicit() {
