@@ -49,7 +49,14 @@ internal object PatternScanAdapter {
                 detection.upperBoundary + detection.upperSlope * (index - formationEndIndex)
             ChartPatternEngine.Direction.BEARISH ->
                 detection.lowerBoundary + detection.lowerSlope * (index - formationEndIndex)
-            ChartPatternEngine.Direction.NEUTRAL -> detection.neckline ?: 0.0
+            ChartPatternEngine.Direction.NEUTRAL -> when (detection.status) {
+                ChartPatternEngine.Status.BREAKOUT ->
+                    detection.upperBoundary + detection.upperSlope * (index - formationEndIndex)
+                ChartPatternEngine.Status.BREAKDOWN ->
+                    detection.lowerBoundary + detection.lowerSlope * (index - formationEndIndex)
+                else -> detection.neckline ?: if (detection.upperDistanceAtr <= detection.lowerDistanceAtr)
+                    detection.upperBoundary else detection.lowerBoundary
+            }
         }
         val confirmationIndex = when (detection.status) {
             ChartPatternEngine.Status.BREAKOUT -> (formationEndIndex + 1 until candles.size)
