@@ -3407,9 +3407,13 @@ private fun homeStockSearch(){
    val chartHeader=LinearLayout(this).apply{orientation=0;gravity=Gravity.CENTER_VERTICAL}
    chartHeader.addView(txt(if(analysisChartIsProvisional)"LIVE CANDLE · INTRABAR VIEW" else "COMPLETED-CANDLE CHART",10f,accent,true),LinearLayout.LayoutParams(0,-2,1f).apply{topMargin=dp(10);bottomMargin=dp(6)})
    chartHeader.addView(btn("ⓘ  Status & negation",false){
-    val chartView=chart as? PatternChartOverlayView
-    themedDialog().setTitle(analysisReportSymbol+" · "+analysisReportPattern+" · Status")
-     .setMessage(chartView?.informationText() ?: "Pattern lifecycle information is unavailable.")
+    val information=when(chart){
+     is PatternChartOverlayView->chart.informationText()
+     is CandlestickObservationChartView->chart.informationText()
+     else->"Pattern lifecycle information is unavailable."
+    }
+    themedDialog().setTitle(analysisReportSymbol+" · "+analysisReportPattern+" · Details")
+     .setMessage(information)
      .setPositiveButton("Got it",null).show()
    })
    content.addView(chartHeader)
@@ -3661,9 +3665,34 @@ private fun homeStockSearch(){
     // Build the active OHLC candle even when the selected pattern does not re-detect intrabar.
     val liveBatch=PatternScanAdapter.applyLivePrice(batch,provisionalBatch,tf,now,liveLtp)
     if(pattern.startsWith("Candlestick ·",true)){
-     runOnUiThread{themedDialog().setTitle(symbol+" · "+pattern.removePrefix("Candlestick ·").trim())
-      .setMessage("Independent latest-completed-candle observation. This is not a chart formation and has no neckline, breakout trigger, invalidation boundary, target or stop-loss.")
-      .setPositiveButton("Got it",null).show()}
+     val observationName=pattern.removePrefix("Candlestick ·").trim()
+     val detectedAt=selectedSetup?.signalTimestamp?.takeIf{it>0L}?:batch.candles.lastOrNull()?.timestamp
+     val detectedIndex=detectedAt?.let{stamp->batch.candles.indices.minByOrNull{i->kotlin.math.abs(batch.candles[i].timestamp-stamp)}}?:batch.candles.lastIndex
+     val multiCandle=observationName.lowercase(Locale.US).let{name->
+      when{
+       name.contains("morning star")||name.contains("evening star")||name.contains("three white soldiers")||name.contains("three black crows")->3
+       name.contains("engulfing")||name.contains("harami")||name.contains("tweezer")||name.contains("inside bar")||name.contains("piercing")||name.contains("dark cloud")->2
+       else->1
+      }
+     }
+     val startIndex=(detectedIndex-multiCandle+1).coerceAtLeast(0)
+     val chart=CandlestickObservationChartView(
+      this,batch.candles,startIndex,detectedIndex,observationName,
+      paletteColors().background,paletteColors().card,ink(),muted(),positive(),negative(),accent,paletteColors().divider
+     )
+     runOnUiThread{
+      if(isFinishing)return@runOnUiThread
+      analysisReportSymbol=symbol
+      analysisReportPattern=observationName
+      analysisSelectedSetup=selectedSetup
+      analysisBullish=selectedSetup?.direction?.equals("Bullish",true)?:true
+      analysisReportTitle=symbol+" · "+observationName
+      analysisChartView=chart
+      analysisInstrumentKey=instrumentKey
+      analysisChartIsProvisional=false
+      analysisReportText=chart.informationText()
+      render("Pattern Analysis")
+     }
      return@thread
     }
     fun matchingDetection(source:PatternScanAdapter.CandleBatch):ChartPatternEngine.Detection?{
@@ -4283,12 +4312,18 @@ private fun homeStockSearch(){
   if(candleObservations.isNotEmpty()){
    heading("Candlestick Observations","Independent latest-completed-candle signals; descriptive only, not chart formations or trade entries.")
    candleObservations.take(200).forEach{setup->
-    val row=LinearLayout(this).apply{orientation=0;gravity=Gravity.CENTER_VERTICAL;setPadding(dp(12),dp(10),dp(10),dp(10));background=glassPanel(panel(),12)}
+    val row=LinearLayout(this).apply{
+     orientation=0;gravity=Gravity.CENTER_VERTICAL;setPadding(dp(12),dp(10),dp(10),dp(10))
+     background=glassPanel(panel(),12);isClickable=true;isFocusable=true
+     contentDescription="Open "+setup.symbol+" "+setup.pattern.removePrefix("Candlestick ·").trim()+" candlestick chart"
+     setOnClickListener{openPatternChart(setup.symbol,setup.pattern,setup)}
+    }
     val copy=LinearLayout(this).apply{orientation=1}
     copy.addView(txt(setup.symbol+" · "+setup.pattern.removePrefix("Candlestick ·").trim(),12f,ink(),true))
-    val date=setup.signalTimestamp.takeIf{it>0L}?.let{java.text.SimpleDateFormat("dd MMM yyyy",Locale.US).format(java.util.Date(it))}?:"Latest completed candle"
-    copy.addView(txt(setup.direction+" · "+date,9f,muted()))
-    row.addView(copy,LinearLayout.LayoutParams(0,-2,1f));row.addView(txt("OBSERVATION",8f,accent,true))
+    val date=setup.signalTimestamp.takeIf{it>0L}?.let{java.text.SimpleDateFormat("dd MMM yyyy",Locale.US).format(java.util.Date(it))}?: "Unavailable"
+    copy.addView(txt(setup.direction+" · Detected "+date,9f,muted()))
+    row.addView(copy,LinearLayout.LayoutParams(0,-2,1f))
+    row.addView(txt("CHART  ›",8f,accent,true))
     content.addView(row,LinearLayout.LayoutParams(-1,-2).apply{bottomMargin=dp(6)})
    }
   }
