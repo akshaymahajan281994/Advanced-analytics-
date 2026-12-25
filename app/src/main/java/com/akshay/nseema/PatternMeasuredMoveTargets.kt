@@ -28,12 +28,31 @@ internal object PatternMeasuredMoveTargets {
         candles: List<ChartPatternEngine.Candle>,
         triggerLevel: Double
     ): Projection? {
-        if (!triggerLevel.isFinite() || triggerLevel <= 0.0 ||
-            detection.direction == ChartPatternEngine.Direction.NEUTRAL) return null
-        val bullish = detection.direction == ChartPatternEngine.Direction.BULLISH
+        if (!triggerLevel.isFinite() || triggerLevel <= 0.0) return null
+        val bullish = when (detection.direction) {
+            ChartPatternEngine.Direction.BULLISH -> true
+            ChartPatternEngine.Direction.BEARISH -> false
+            ChartPatternEngine.Direction.NEUTRAL -> when (detection.status) {
+                ChartPatternEngine.Status.BREAKOUT,
+                ChartPatternEngine.Status.READY_TO_BREAK_OUT -> true
+                ChartPatternEngine.Status.BREAKDOWN,
+                ChartPatternEngine.Status.READY_TO_BREAK_DOWN -> false
+                else -> detection.upperDistanceAtr <= detection.lowerDistanceAtr
+            }
+        }
         val upper = detection.upperBoundary
         val lower = detection.lowerBoundary
-        val formationHeight = (upper - lower).takeIf { it.isFinite() && it > 0.0 } ?: return null
+        val endHeight = (upper - lower).takeIf { it.isFinite() && it > 0.0 } ?: return null
+        val span = (detection.endIndex - detection.startIndex).coerceAtLeast(0)
+        val startHeight = (upper - detection.upperSlope * span) -
+            (lower - detection.lowerSlope * span)
+        val formationHeight = when (detection.pattern) {
+            ChartPatternEngine.PatternType.ASCENDING_TRIANGLE,
+            ChartPatternEngine.PatternType.DESCENDING_TRIANGLE,
+            ChartPatternEngine.PatternType.SYMMETRICAL_TRIANGLE ->
+                maxOf(endHeight, startHeight.takeIf { it.isFinite() && it > 0.0 } ?: endHeight)
+            else -> endHeight
+        }
         val swings = detection.swingPoints
         val highs = swings.filter { it.isHigh }.map { it.price }.filter { it.isFinite() && it > 0.0 }
         val lows = swings.filter { !it.isHigh }.map { it.price }.filter { it.isFinite() && it > 0.0 }
