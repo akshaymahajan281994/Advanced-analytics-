@@ -74,23 +74,20 @@ internal object PatternEventLedger {
             snapshot.close < snapshot.lowerBoundary -> EventType.CONFIRMED_BREAKDOWN
             else -> null
         }
-        val lastCycleEvent = history.lastOrNull { event ->
-            event.type in setOf(
-                EventType.CONFIRMED_BREAKOUT, EventType.CONFIRMED_BREAKDOWN,
-                EventType.RETURNED_INSIDE, EventType.FAILED_BREAKOUT,
-                EventType.FAILED_BREAKDOWN, EventType.TARGET_ACHIEVED
-            )
-        }?.type
+        val latestConfirmationIndex = history.indexOfLast { event ->
+            event.type == EventType.CONFIRMED_BREAKOUT || event.type == EventType.CONFIRMED_BREAKDOWN
+        }
+        val latestReturnIndex = history.indexOfLast { it.type == EventType.RETURNED_INSIDE }
+        val activeConfirmation = latestConfirmationIndex > latestReturnIndex
 
-        if (confirmed != null &&
-            lastCycleEvent !in setOf(EventType.CONFIRMED_BREAKOUT, EventType.CONFIRMED_BREAKDOWN, EventType.TARGET_ACHIEVED)) {
+        if (confirmed != null && !activeConfirmation) {
             add(confirmed)
-        } else if (snapshot.completedCandle && confirmed == null &&
-            lastCycleEvent in setOf(EventType.CONFIRMED_BREAKOUT, EventType.CONFIRMED_BREAKDOWN)) {
+        } else if (snapshot.completedCandle && confirmed == null && activeConfirmation) {
             add(EventType.RETURNED_INSIDE)
-            val targetAlreadyHit = history.any { it.type == EventType.TARGET_ACHIEVED }
-            if (!targetAlreadyHit) {
-                add(if (lastCycleEvent == EventType.CONFIRMED_BREAKOUT)
+            val targetHitInCycle = history.drop(latestConfirmationIndex + 1)
+                .any { it.type == EventType.TARGET_ACHIEVED }
+            if (!targetHitInCycle) {
+                add(if (history[latestConfirmationIndex].type == EventType.CONFIRMED_BREAKOUT)
                     EventType.FAILED_BREAKOUT else EventType.FAILED_BREAKDOWN)
             }
         }
