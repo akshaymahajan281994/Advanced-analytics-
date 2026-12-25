@@ -189,9 +189,19 @@ internal object ChartPatternEngine {
         // can share pivots and still be independently valid (e.g. a triangle
         // nested inside a channel). Only exact same-pattern duplicates above
         // are collapsed; consumers can rank the complete candidate set.
-        return detections.sortedWith(compareBy<Detection> { min(it.upperDistanceAtr, it.lowerDistanceAtr) }
-            .thenByDescending { it.qualityScore }
-            .thenByDescending { it.detectedTimestamp })
+        return detections.sortedWith(
+            compareBy<Detection> {
+                // Prefer complete triangle/rectangle structures over shorter
+                // overlapping windows describing the same visible formation.
+                if (it.pattern in setOf(
+                        PatternType.ASCENDING_TRIANGLE, PatternType.DESCENDING_TRIANGLE,
+                        PatternType.SYMMETRICAL_TRIANGLE, PatternType.RECTANGLE
+                    )) -it.swingPoints.size else 0
+            }
+                .thenBy { min(it.upperDistanceAtr, it.lowerDistanceAtr) }
+                .thenByDescending { it.qualityScore }
+                .thenByDescending { it.detectedTimestamp }
+        )
     }
 
     /**
