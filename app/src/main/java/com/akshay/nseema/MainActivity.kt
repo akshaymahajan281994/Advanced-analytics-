@@ -4201,13 +4201,13 @@ private fun homeStockSearch(){
    selectedQualityMin=v.coerceAtMost(selectedQualityMax)
    qualityPrefs.edit().putInt("pattern_quality_min",selectedQualityMin).apply()
    minLabel.text="Minimum · $selectedQualityMin";qualityValue.text="$selectedQualityMin–$selectedQualityMax"
-  },{render("Patterns")})
+  },{render("Patterns")}))
   qualityBox.addView(maxLabel)
   qualityBox.addView(qualitySeek(selectedQualityMax,{v->
    selectedQualityMax=v.coerceAtLeast(selectedQualityMin)
    qualityPrefs.edit().putInt("pattern_quality_max",selectedQualityMax).apply()
    maxLabel.text="Maximum · $selectedQualityMax";qualityValue.text="$selectedQualityMin–$selectedQualityMax"
-  },{render("Patterns")})
+  },{render("Patterns")}))
   val qualityPresets=LinearLayout(this).apply{orientation=0;gravity=Gravity.CENTER_VERTICAL}
   listOf(Triple("All",0,100),Triple("Moderate+",55,100),Triple("Strong+",70,100),Triple("Very strong",85,100)).forEach{(label,low,high)->
    val chip=txt(label,8f,accent,true).apply{setPadding(dp(7),dp(6),dp(7),dp(6));background=glassPanel(paletteColors().accentTint,10);setOnClickListener{
@@ -4311,7 +4311,7 @@ private fun homeStockSearch(){
   signalKeys.forEach{status->
    if(patternSignalFilter!="All signals"&&!patternSignalFilter.equals(status,true))return@forEach
    heading(status,statusDescriptions[status]?: "Analytical chart-pattern status.")
-   val matches=patternSetups.filter{!it.pattern.startsWith("Candlestick ·",true)&&it.status.equals(status,true)&&(!(status=="Breakout"||status=="Breakdown")||it.targetLifecycleStatus!="ACHIEVED")}.sortedWith(compareByDescending<PatternTradeSetup>{it.signalTimestamp}.thenByDescending{it.qualityScore})
+   val matches=qualityFilteredSetups.filter{!it.pattern.startsWith("Candlestick ·",true)&&it.status.equals(status,true)&&(!(status=="Breakout"||status=="Breakdown")||it.targetLifecycleStatus!="ACHIEVED")}.sortedWith(compareByDescending<PatternTradeSetup>{it.signalTimestamp}.thenByDescending{it.qualityScore})
    if(matches.isEmpty())patternEmpty("No stocks in this status","No detections currently match this status for the selected index and timeframe.")
    else matches.take(100).forEach{setup->
     val bullish=setup.direction.equals("Bullish",true)
@@ -4319,7 +4319,7 @@ private fun homeStockSearch(){
    }
   }
   if(patternSignalFilter=="All signals"){
-   val achieved=patternSetups.filter{!it.pattern.startsWith("Candlestick ·",true)&&(it.status=="Breakout"||it.status=="Breakdown")&&it.targetLifecycleStatus=="ACHIEVED"}.sortedWith(compareByDescending<PatternTradeSetup>{it.signalTimestamp}.thenByDescending{it.qualityScore})
+   val achieved=qualityFilteredSetups.filter{!it.pattern.startsWith("Candlestick ·",true)&&(it.status=="Breakout"||it.status=="Breakdown")&&it.targetLifecycleStatus=="ACHIEVED"}.sortedWith(compareByDescending<PatternTradeSetup>{it.signalTimestamp}.thenByDescending{it.qualityScore})
    if(achieved.isNotEmpty()){
     heading("Achieved Targets","Completed measured-move targets · retained for historical review, excluded from active breakout/breakdown lists and active signal counts.")
     achieved.take(200).forEach{setup->
@@ -4327,7 +4327,7 @@ private fun homeStockSearch(){
       setup.ltp?:0.0,setup.neckline,0.0,setup.invalidationLevel,Double.NaN,Double.NaN,setup.status,setup)
     }
    }
-   val negated=patternSetups.filter{!it.pattern.startsWith("Candlestick ·",true)&&it.status=="Negated"}.sortedWith(compareByDescending<PatternTradeSetup>{it.signalTimestamp}.thenByDescending{it.qualityScore})
+   val negated=qualityFilteredSetups.filter{!it.pattern.startsWith("Candlestick ·",true)&&it.status=="Negated"}.sortedWith(compareByDescending<PatternTradeSetup>{it.signalTimestamp}.thenByDescending{it.qualityScore})
    if(negated.isNotEmpty()){
     heading("Failed / Negated Patterns","A previously confirmed breakout or breakdown that a later completed candle closed back through its neckline. Retained for review, excluded from active signal counts.")
     negated.take(100).forEach{setup->
@@ -4335,7 +4335,7 @@ private fun homeStockSearch(){
       setup.ltp?:0.0,setup.neckline,0.0,setup.invalidationLevel,Double.NaN,Double.NaN,"Negated",setup)
     }
    }
-   val detected=patternSetups.filter{!it.pattern.startsWith("Candlestick ·",true)&&it.status=="Detected"}.sortedWith(compareByDescending<PatternTradeSetup>{it.signalTimestamp}.thenByDescending{it.qualityScore})
+   val detected=qualityFilteredSetups.filter{!it.pattern.startsWith("Candlestick ·",true)&&it.status=="Detected"}.sortedWith(compareByDescending<PatternTradeSetup>{it.signalTimestamp}.thenByDescending{it.qualityScore})
    if(detected.isNotEmpty()||patternCandidates.isNotEmpty()){
     heading("Detected · Not Yet Classified","All currently valid formations, including those outside the 1% readiness band. Ready and confirmed signals remain separate. Quality is a structure score, not breakout probability.")
     detected.take(200).forEach{setup->
@@ -4375,7 +4375,7 @@ private fun homeStockSearch(){
     }
    }
   }
-  val candleObservations=patternSetups.filter{it.pattern.startsWith("Candlestick ·",true)}
+  val candleObservations=qualityFilteredSetups.filter{it.pattern.startsWith("Candlestick ·",true)}
    .sortedWith(compareByDescending<PatternTradeSetup>{it.signalTimestamp}.thenByDescending{it.qualityScore})
   if(candleObservations.isNotEmpty()){
    heading("Candlestick Observations","Independent latest-completed-candle signals; descriptive only, not chart formations or trade entries.")
