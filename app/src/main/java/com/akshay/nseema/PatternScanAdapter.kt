@@ -40,24 +40,22 @@ internal object PatternScanAdapter {
      * average of up to 20 completed candles immediately before that event. */
     fun confirmationVolumeStats(
         candles: List<ChartPatternEngine.Candle>,
-        formationEndIndex: Int,
-        direction: ChartPatternEngine.Direction,
-        trigger: Double,
-        status: ChartPatternEngine.Status
+        detection: ChartPatternEngine.Detection
     ): ConfirmationVolumeStats {
-        if (!trigger.isFinite() || trigger <= 0.0 || formationEndIndex !in candles.indices)
-            return ConfirmationVolumeStats()
-        val confirmationIndex = when (status) {
+        val formationEndIndex = detection.endIndex
+        if (formationEndIndex !in candles.indices) return ConfirmationVolumeStats()
+        fun boundaryAt(index: Int): Double = when (detection.direction) {
+            ChartPatternEngine.Direction.BULLISH ->
+                detection.upperBoundary + detection.upperSlope * (index - formationEndIndex)
+            ChartPatternEngine.Direction.BEARISH ->
+                detection.lowerBoundary + detection.lowerSlope * (index - formationEndIndex)
+            ChartPatternEngine.Direction.NEUTRAL -> detection.neckline ?: 0.0
+        }
+        val confirmationIndex = when (detection.status) {
             ChartPatternEngine.Status.BREAKOUT -> (formationEndIndex + 1 until candles.size)
-                .firstOrNull { i ->
-                    val line = trigger
-                    candles[i].close > line
-                }
+                .firstOrNull { i -> boundaryAt(i) > 0.0 && candles[i].close > boundaryAt(i) }
             ChartPatternEngine.Status.BREAKDOWN -> (formationEndIndex + 1 until candles.size)
-                .firstOrNull { i ->
-                    val line = trigger
-                    candles[i].close < line
-                }
+                .firstOrNull { i -> boundaryAt(i) > 0.0 && candles[i].close < boundaryAt(i) }
             else -> null
         } ?: return ConfirmationVolumeStats()
         val volume = candles[confirmationIndex].volume.takeIf { it.isFinite() && it > 0.0 }
