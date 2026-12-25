@@ -4228,34 +4228,31 @@ private fun homeStockSearch(){
   }
   qualityBox.addView(qualityPresets)
   val qualityLp=LinearLayout.LayoutParams(-1,-2);qualityLp.bottomMargin=dp(9);content.addView(qualityBox,qualityLp)
-  // Signal-age filter uses the setup's original signal timestamp, not the latest scan time.
+  // Confirmation-age is a display-only filter. It never changes scanning or stored pattern results.
   val agePrefs=prefs
-  val savedAge=agePrefs.getInt("pattern_signal_age_candles",5)
-  val ageLimit=if(savedAge<=0)0 else savedAge.coerceIn(1,20)
+  val ageLimit=agePrefs.getInt("pattern_confirmation_age_days",30).coerceIn(0,120)
   val ageBox=LinearLayout(this).apply{orientation=1;setPadding(dp(12),dp(10),dp(12),dp(10));background=glassPanel(panel(),16)}
   val ageHeader=LinearLayout(this).apply{orientation=0;gravity=Gravity.CENTER_VERTICAL}
-  ageHeader.addView(txt("SIGNAL AGE",10f,ink(),true),LinearLayout.LayoutParams(0,-2,1f))
-  val ageValue=txt(if(ageLimit==0)"All" else "Last $ageLimit candles",12f,accent,true)
+  ageHeader.addView(txt("CONFIRMATION AGE",10f,ink(),true),LinearLayout.LayoutParams(0,-2,1f))
+  val ageValue=txt("Last $ageLimit days",12f,accent,true)
   ageHeader.addView(ageValue);ageBox.addView(ageHeader)
-  ageBox.addView(txt("Show signals first identified within the selected timeframe's completed candles.",9f,muted()).apply{setPadding(0,dp(3),0,dp(5))})
+  ageBox.addView(txt("Show confirmed patterns within the selected number of days.",9f,muted()).apply{setPadding(0,dp(3),0,dp(5))})
   val ageSeek=android.widget.SeekBar(this).apply{
-   max=20;progress=ageLimit
+   max=120;progress=ageLimit
    setOnSeekBarChangeListener(object:android.widget.SeekBar.OnSeekBarChangeListener{
-    override fun onProgressChanged(bar:android.widget.SeekBar?,value:Int,fromUser:Boolean){if(fromUser){val v=if(value==0)0 else value.coerceIn(1,20);ageValue.text=if(v==0)"All" else "Last $v candles";agePrefs.edit().putInt("pattern_signal_age_candles",v).apply()}}
+    override fun onProgressChanged(bar:android.widget.SeekBar?,value:Int,fromUser:Boolean){if(fromUser){val v=value.coerceIn(0,120);ageValue.text="Last $v days";agePrefs.edit().putInt("pattern_confirmation_age_days",v).apply()}}
     override fun onStartTrackingTouch(bar:android.widget.SeekBar?){}
     override fun onStopTrackingTouch(bar:android.widget.SeekBar?){render("Patterns")}
    })
   }
   ageBox.addView(ageSeek)
-  val agePresets=LinearLayout(this).apply{orientation=0;gravity=Gravity.CENTER_VERTICAL}
-  listOf("All" to 0,"1" to 1,"3" to 3,"5" to 5,"10" to 10,"20" to 20).forEach{(label,value)->
-   val chip=txt(label,8f,accent,true).apply{setPadding(dp(7),dp(6),dp(7),dp(6));background=glassPanel(paletteColors().accentTint,10);setOnClickListener{agePrefs.edit().putInt("pattern_signal_age_candles",value).apply();render("Patterns")}}
-   agePresets.addView(chip,LinearLayout.LayoutParams(0,-2,1f).apply{marginEnd=dp(3)})
-  }
-  ageBox.addView(agePresets)
   val ageLp=LinearLayout.LayoutParams(-1,-2);ageLp.bottomMargin=dp(9);content.addView(ageBox,ageLp)
   val qualityFilteredSetups=patternSetups.filter{it.qualityScore in qualityMin..qualityMax}
-  val qualityAndAgeFilteredSetups=if(ageLimit==0)qualityFilteredSetups else qualityFilteredSetups.filter{setup->patternSignalAgeCandles(setup)?.let{it<=ageLimit}?:false}
+  val nowMillis=System.currentTimeMillis()
+  val qualityAndAgeFilteredSetups=qualityFilteredSetups.filter{setup->
+   val confirmedAt=setup.confirmationTimestamp
+   confirmedAt>0L && (ageLimit==0 || nowMillis-confirmedAt<=ageLimit*24L*60L*60L*1000L)
+  };
   val signalTabs=LinearLayout(this).apply{orientation=0;gravity=Gravity.CENTER_VERTICAL}
   val signalLabels=listOf("Confirmed\nBreakouts","Ready to\nBreak Out","Confirmed\nBreakdowns","Ready to\nBreak Down")
   val signalKeys=listOf("Breakout","Ready to Break Out","Breakdown","Ready to Break Down")
@@ -4294,13 +4291,8 @@ private fun homeStockSearch(){
    name.addView(txt(pattern,11f,muted()).apply{maxLines=1;ellipsize=android.text.TextUtils.TruncateAt.END})
    matchingSetup?.let{setup->
     val dateFormat=java.text.SimpleDateFormat("dd MMM yyyy",Locale.US)
-    val formed=runCatching{JSONObject(setup.savedGeometry).optLong("start_timestamp",0L)}.getOrDefault(0L)
-    val formationDate=(formed.takeIf{it>0L}?:setup.signalTimestamp).takeIf{it>0L}?.let{dateFormat.format(java.util.Date(it))}?:"Unavailable"
-    val detectedDate=setup.signalTimestamp.takeIf{it>0L}?.let{dateFormat.format(java.util.Date(it))}?:"Unavailable"
-    val confirmedDate=setup.confirmationTimestamp.takeIf{it>0L}?.let{dateFormat.format(java.util.Date(it))}?:"Not confirmed"
-    name.addView(txt("Formed · $formationDate",8f,muted()))
-    name.addView(txt("Detected · $detectedDate",8f,muted()))
-    name.addView(txt("Confirmed · $confirmedDate",8f,muted()))
+    val confirmedDate=setup.confirmationTimestamp.takeIf{it>0L}?.let{dateFormat.format(java.util.Date(it))}?: "Not confirmed"
+    name.addView(txt("Breakout Confirmed · $confirmedDate",8f,muted()))
    }
    top.addView(name,LinearLayout.LayoutParams(0,-2,1f))
    top.addView(txt("CHART",8f,accent,true).apply{
