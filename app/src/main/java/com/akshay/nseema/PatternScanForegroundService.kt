@@ -39,12 +39,14 @@ class PatternScanForegroundService : Service() {
             return START_NOT_STICKY
         }
 
+        synchronized(PENDING_LOCK) { running = true }
         Thread({
             try {
                 task.invoke()
             } catch (error: Throwable) {
                 android.util.Log.e("PatternScanService", "Background scan worker failed", error)
             } finally {
+                synchronized(PENDING_LOCK) { running = false }
                 stopSelf(startId)
             }
         }, "MarketAnalyser-PatternScanService").start()
@@ -65,6 +67,7 @@ class PatternScanForegroundService : Service() {
     }
 
     override fun onDestroy() {
+        synchronized(PENDING_LOCK) { running = false }
         wakeLock?.let { if (it.isHeld) it.release() }
         wakeLock = null
         super.onDestroy()
@@ -77,6 +80,10 @@ class PatternScanForegroundService : Service() {
         private const val NOTIFICATION_ID = 7402
         private val PENDING_LOCK = Any()
         @Volatile private var pendingTask: (() -> Unit)? = null
+        @Volatile private var running: Boolean = false
+
+        /** True only while this process currently owns an active scan thread. */
+        fun isRunning(): Boolean = synchronized(PENDING_LOCK) { running }
 
         private fun buildNotification(context: Context, message: String): Notification {
             return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
