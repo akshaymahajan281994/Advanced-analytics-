@@ -816,8 +816,12 @@ internal class PatternChartOverlayView(
         labelPaint.textAlign=Paint.Align.LEFT; labelPaint.textSize=8f*d
         labelPaint.color=muted
         val liveStatus = currentStatus()
+        // On a completed-candle chart, the persisted/completed detector result
+        // is authoritative. Live-price proximity must never downgrade a
+        // confirmed BREAKOUT/BREAKDOWN to a READY state (or promote READY).
+        val displayedStatus = if (provisionalCandle) liveStatus else completedCandleStatus ?: liveStatus
         val status = ChartPatternEngine.displayStatusLabel(
-            liveStatus, detection.direction, detection.upperDistanceAtr, detection.lowerDistanceAtr
+            displayedStatus, detection.direction, detection.upperDistanceAtr, detection.lowerDistanceAtr
         )
         val lifecycleStatus = if (provisionalCandle && liveStatus == ChartPatternEngine.Status.BREAKOUT) "INTRABAR BREAKOUT · UNCONFIRMED"
             else if (provisionalCandle && liveStatus == ChartPatternEngine.Status.BREAKDOWN) "INTRABAR BREAKDOWN · UNCONFIRMED"
