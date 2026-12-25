@@ -22,6 +22,8 @@ internal object PatternEventLedger {
         val intrabarHigh: Double,
         val intrabarLow: Double,
         val valid: Boolean = true,
+        /** False for an exchange-supplied still-forming candle: wick events only. */
+        val completedCandle: Boolean = true,
         /** Optional measured-move target supplied by the pattern-family target model. */
         val targetPrice: Double? = null
     )
@@ -53,7 +55,7 @@ internal object PatternEventLedger {
                 snapshot.upperBoundary, snapshot.lowerBoundary, snapshot.detectorVersion)
         }
         val latest = history.lastOrNull()?.type
-        if (!snapshot.valid) {
+        if (!snapshot.valid && snapshot.completedCandle) {
             if (latest != EventType.INVALIDATED) add(EventType.INVALIDATED)
             return events
         }
@@ -65,7 +67,7 @@ internal object PatternEventLedger {
         if (snapshot.intrabarLow < snapshot.lowerBoundary &&
             history.none { it.type == EventType.INTRABAR_LOWER_CROSS }) add(EventType.INTRABAR_LOWER_CROSS)
 
-        val confirmed = when {
+        val confirmed = if (!snapshot.completedCandle) null else when {
             snapshot.close > snapshot.upperBoundary -> EventType.CONFIRMED_BREAKOUT
             snapshot.close < snapshot.lowerBoundary -> EventType.CONFIRMED_BREAKDOWN
             else -> null
