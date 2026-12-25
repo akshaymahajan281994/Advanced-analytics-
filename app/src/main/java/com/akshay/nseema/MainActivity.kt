@@ -4201,13 +4201,13 @@ private fun homeStockSearch(){
    selectedQualityMin=v.coerceAtMost(selectedQualityMax)
    qualityPrefs.edit().putInt("pattern_quality_min",selectedQualityMin).apply()
    minLabel.text="Minimum · $selectedQualityMin";qualityValue.text="$selectedQualityMin–$selectedQualityMax"
-  })
+  },{render("Patterns")})
   qualityBox.addView(maxLabel)
   qualityBox.addView(qualitySeek(selectedQualityMax){v->
    selectedQualityMax=v.coerceAtLeast(selectedQualityMin)
    qualityPrefs.edit().putInt("pattern_quality_max",selectedQualityMax).apply()
    maxLabel.text="Maximum · $selectedQualityMax";qualityValue.text="$selectedQualityMin–$selectedQualityMax"
-  })
+  },{render("Patterns")})
   val qualityPresets=LinearLayout(this).apply{orientation=0;gravity=Gravity.CENTER_VERTICAL}
   listOf(Triple("All",0,100),Triple("Moderate+",55,100),Triple("Strong+",70,100),Triple("Very strong",85,100)).forEach{(label,low,high)->
    val chip=txt(label,8f,accent,true).apply{setPadding(dp(7),dp(6),dp(7),dp(6));background=glassPanel(paletteColors().accentTint,10);setOnClickListener{
