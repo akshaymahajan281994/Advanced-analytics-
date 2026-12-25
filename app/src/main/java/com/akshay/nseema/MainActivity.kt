@@ -3820,6 +3820,37 @@ private fun homeStockSearch(){
      val (unit,interval)=timeframeSpec(scanTimeframe)
      val today=LocalDate.now(java.time.ZoneId.of("Asia/Kolkata"))
      val from=PatternTimeframeRules.lookbackStart(scanTimeframe,today).toString()
+     // Load the official NSE trading calendar before classifying candle completion.
+     // Upstox publishes the current-year holiday list; retain the last good response
+     // for offline scans and refresh it at least daily.
+     val calendarCacheKey="nse_market_calendar_"+today.year
+     val cachedCalendar=prefs.getString(calendarCacheKey,null)
+     if(!cachedCalendar.isNullOrBlank()){
+      runCatching{PatternTimeframeRules.installMarketCalendar(JSONObject(cachedCalendar))}
+     }
+     val calendarFetchedAt=prefs.getLong("nse_market_calendar_fetched_at_"+today.year,0L)
+     if(cachedCalendar.isNullOrBlank()||System.currentTimeMillis()-calendarFetchedAt>12L*60L*60L*1000L){
+      try{
+       val calendarRequest=Request.Builder().url("https://api.upstox.com/v2/market/holidays")
+        .header("Accept","application/json").header("Authorization","Bearer "+token).build()
+       http.newCall(calendarRequest).execute().use{response->
+        val body=response.body?.string().orEmpty()
+        if(response.isSuccessful){
+         val calendar=JSONObject(body)
+         if(PatternTimeframeRules.installMarketCalendar(calendar)){
+          prefs.edit().putString(calendarCacheKey,calendar.toString())
+           .putLong("nse_market_calendar_fetched_at_"+today.year,System.currentTimeMillis()).apply()
+         }else if(cachedCalendar.isNullOrBlank()){
+          scanStatus="NSE holiday calendar unavailable; weekday fallback is active"
+         }
+        }else if(cachedCalendar.isNullOrBlank()){
+         scanStatus="NSE holiday calendar request failed (HTTP "+response.code+"); weekday fallback is active"
+        }
+       }
+      }catch(calendarError:Exception){
+       if(cachedCalendar.isNullOrBlank())scanStatus="NSE holiday calendar unavailable; weekday fallback is active"
+      }
+     }
      constituents.forEachIndexed{index,stock->
       if(stock.symbol in completedSymbols)return@forEachIndexed
       try{
