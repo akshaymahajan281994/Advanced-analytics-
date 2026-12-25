@@ -3881,11 +3881,12 @@ private fun homeStockSearch(){
          CandlestickPatternEngine.Direction.BEARISH->"Bearish"
          CandlestickPatternEngine.Direction.NEUTRAL->"Neutral"
         }
-        setups.add(PatternTradeSetup(stock.symbol,"Candlestick · "+label,direction,"Detected",
+        val confirmationLabel=if(candlePattern.confirmation==CandlestickPatternEngine.Confirmation.CONFIRMED)"Confirmed reversal" else "Pattern detected · Awaiting confirmation"
+        setups.add(PatternTradeSetup(stock.symbol,"Candlestick · "+label,direction,confirmationLabel,
          null,0.0,0.0,null,null,
-         "Independent candlestick observation · Latest completed candle · Not a chart formation or trade recommendation.",
-         45,0.0,candleBatch.candles.lastOrNull()?.close,0.0,0.0,
-         signalTimestamp=candleBatch.candles.lastOrNull()?.timestamp?:0L))
+         "Candlestick intelligence · "+candlePattern.context+" · Confidence "+candlePattern.confidence+"/100. This is descriptive analysis, not an automatic trade recommendation.",
+         candlePattern.confidence,0.0,candleBatch.candles.lastOrNull()?.close,0.0,0.0,
+         signalTimestamp=candlePattern.detectedTimestamp))
        }
        analytical.forEach{result->
         val d=result.detection
