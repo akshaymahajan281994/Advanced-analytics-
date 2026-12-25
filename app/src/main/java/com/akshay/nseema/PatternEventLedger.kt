@@ -47,10 +47,12 @@ internal object PatternEventLedger {
         require(snapshot.intrabarHigh >= snapshot.close && snapshot.intrabarLow <= snapshot.close)
         require(snapshot.targetPrice == null || (snapshot.targetPrice.isFinite() && snapshot.targetPrice > 0.0))
         require(history.all { it.patternId == snapshot.patternId })
-        if (history.lastOrNull()?.timestamp?.let { snapshot.timestamp <= it } == true) return history
+        if (history.lastOrNull()?.timestamp?.let { snapshot.timestamp < it } == true) return history
 
         val events = history.toMutableList()
         fun add(type: EventType) {
+            val last = events.lastOrNull()
+            if (last?.type == type && last.timestamp == snapshot.timestamp) return
             events += Event(snapshot.patternId, type, snapshot.timestamp, snapshot.close,
                 snapshot.upperBoundary, snapshot.lowerBoundary, snapshot.detectorVersion)
         }
