@@ -85,7 +85,7 @@ internal object PatternEventLedger {
         if (confirmed != null &&
             lastCycleEvent !in setOf(EventType.CONFIRMED_BREAKOUT, EventType.CONFIRMED_BREAKDOWN, EventType.TARGET_ACHIEVED)) {
             add(confirmed)
-        } else if (confirmed == null &&
+        } else if (snapshot.completedCandle && confirmed == null &&
             lastCycleEvent in setOf(EventType.CONFIRMED_BREAKOUT, EventType.CONFIRMED_BREAKDOWN)) {
             add(EventType.RETURNED_INSIDE)
             val targetAlreadyHit = history.any { it.type == EventType.TARGET_ACHIEVED }
