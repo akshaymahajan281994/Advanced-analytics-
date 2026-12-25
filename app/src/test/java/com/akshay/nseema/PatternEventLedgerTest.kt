@@ -7,7 +7,17 @@ import org.junit.Test
 class PatternEventLedgerTest {
     private fun snapshot(t: Long, close: Double, high: Double = close, low: Double = close,
         valid: Boolean = true, target: Double? = null) =
-        PatternEventLedger.Snapshot("PAT-1", 1, t, close, 105.0, 95.0, high, low, valid, target)
+        PatternEventLedger.Snapshot("PAT-1", 1, t, close, 105.0, 95.0, high, low, valid, targetPrice = target)
+
+    @Test fun developingCandleCrossNeverConfirmsBreakout() {
+        var events = PatternEventLedger.append(emptyList(), snapshot(1, 100.0))
+        events = PatternEventLedger.append(events, PatternEventLedger.Snapshot(
+            "PAT-1", 1, 2, 108.0, 105.0, 95.0, 110.0, 99.0,
+            completedCandle = false
+        ))
+        assertTrue(events.any { it.type == PatternEventLedger.EventType.INTRABAR_UPPER_CROSS })
+        assertTrue(events.none { it.type == PatternEventLedger.EventType.CONFIRMED_BREAKOUT })
+    }
 
     @Test fun distinguishesWickCrossFromCloseConfirmedBreakout() {
         var events = PatternEventLedger.append(emptyList(), snapshot(1, 100.0))
