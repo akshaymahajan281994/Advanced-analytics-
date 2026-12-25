@@ -2251,6 +2251,26 @@ private fun homeStockSearch(){
   content.addView(btn("Run 5-year EMA backtest"){runHistoricalBacktest(s)}.apply{layoutParams=LinearLayout.LayoutParams(-1,dp(42)).also{it.topMargin=dp(2);it.bottomMargin=dp(14)}})
   // Saved-stock watchlist removed; market scanning feeds the main tabs.
  }
+ private fun patternSignalAgeCandles(setup:PatternTradeSetup,tf:String,now:Long=System.currentTimeMillis()):Int?{
+  val signal=setup.signalTimestamp
+  if(signal<=0L||now<signal)return null
+  val elapsed=now-signal
+  val minutes=when(tf.lowercase(Locale.US)){
+   "30m"->30L;"1h"->60L;"2h"->120L;"4h"->240L
+   "daily"->null;"weekly"->null
+   else->1440L
+  }
+  if(tf.equals("Weekly",true))return (elapsed/(7L*24*60*60*1000)).toInt()
+  if(tf.equals("Daily",true)){
+   val start=java.time.Instant.ofEpochMilli(signal).atZone(java.time.ZoneId.of("Asia/Kolkata")).toLocalDate()
+   val end=java.time.Instant.ofEpochMilli(now).atZone(java.time.ZoneId.of("Asia/Kolkata")).toLocalDate()
+   var day=start;var count=0
+   while(day.isBefore(end)&&count<10000){day=day.plusDays(1);if(day.dayOfWeek.value<=5)count++}
+   return count
+  }
+  val duration=(minutes?:1440L)*60L*1000L
+  return (elapsed/duration).toInt()
+ }
  private data class PatternTradeSetup(val symbol:String,val pattern:String,val direction:String,val status:String,val entry:Double?,val stop:Double,val target:Double,val upsidePct:Double?,val riskReward:Double?,val note:String,val qualityScore:Int=0,val neckline:Double=0.0,val ltp:Double?=null,val atr:Double=0.0,val invalidationLevel:Double=0.0,val candleConfirmedStatus:String?=null,val tentativeTarget:Double=0.0,val confirmationVolume:Double=0.0,val confirmationAverageVolume20:Double=0.0,val confirmationRelativeVolume:Double=0.0,val targetLifecycleStatus:String="TENTATIVE",val savedGeometry:String="",val signalTimestamp:Long=0L,val stateTimestamp:Long=signalTimestamp)
  private data class AtrSwingPoint(val index:Int,val price:Double,val isHigh:Boolean,val atr:Double)
  private fun atrBasedPatternSwings(rows:List<org.json.JSONArray>,lookback:Int=80):List<AtrSwingPoint>{
@@ -4217,11 +4237,38 @@ private fun homeStockSearch(){
   }
   qualityBox.addView(qualityPresets)
   val qualityLp=LinearLayout.LayoutParams(-1,-2);qualityLp.bottomMargin=dp(9);content.addView(qualityBox,qualityLp)
+  // Signal-age filter uses the setup's original signal timestamp, not the latest scan time.
+  val agePrefs=prefs
+  val savedAge=agePrefs.getInt("pattern_signal_age_candles",5)
+  val ageLimit=if(savedAge<=0)0 else savedAge.coerceIn(1,20)
+  val ageBox=LinearLayout(this).apply{orientation=1;setPadding(dp(12),dp(10),dp(12),dp(10));background=glassPanel(panel(),16)}
+  val ageHeader=LinearLayout(this).apply{orientation=0;gravity=Gravity.CENTER_VERTICAL}
+  ageHeader.addView(txt("SIGNAL AGE",10f,ink(),true),LinearLayout.LayoutParams(0,-2,1f))
+  val ageValue=txt(if(ageLimit==0)"All" else "Last $ageLimit candles",12f,accent,true)
+  ageHeader.addView(ageValue);ageBox.addView(ageHeader)
+  ageBox.addView(txt("Show signals first identified within the selected timeframe's completed candles.",9f,muted()).apply{setPadding(0,dp(3),0,dp(5))})
+  val ageSeek=android.widget.SeekBar(this).apply{
+   max=20;progress=ageLimit
+   setOnSeekBarChangeListener(object:android.widget.SeekBar.OnSeekBarChangeListener{
+    override fun onProgressChanged(bar:android.widget.SeekBar?,value:Int,fromUser:Boolean){if(fromUser){val v=if(value==0)0 else value.coerceIn(1,20);ageValue.text=if(v==0)"All" else "Last $v candles";agePrefs.edit().putInt("pattern_signal_age_candles",v).apply()}}
+    override fun onStartTrackingTouch(bar:android.widget.SeekBar?){}
+    override fun onStopTrackingTouch(bar:android.widget.SeekBar?){render("Patterns")}
+   })
+  }
+  ageBox.addView(ageSeek)
+  val agePresets=LinearLayout(this).apply{orientation=0;gravity=Gravity.CENTER_VERTICAL}
+  listOf("All" to 0,"1" to 1,"3" to 3,"5" to 5,"10" to 10,"20" to 20).forEach{(label,value)->
+   val chip=txt(label,8f,accent,true).apply{setPadding(dp(7),dp(6),dp(7),dp(6));background=glassPanel(paletteColors().accentTint,10);setOnClickListener{agePrefs.edit().putInt("pattern_signal_age_candles",value).apply();render("Patterns")}}
+   agePresets.addView(chip,LinearLayout.LayoutParams(0,-2,1f).apply{marginEnd=dp(3)})
+  }
+  ageBox.addView(agePresets)
+  val ageLp=LinearLayout.LayoutParams(-1,-2);ageLp.bottomMargin=dp(9);content.addView(ageBox,ageLp)
   val qualityFilteredSetups=patternSetups.filter{it.qualityScore in qualityMin..qualityMax}
+  val qualityAndAgeFilteredSetups=if(ageLimit==0)qualityFilteredSetups else qualityAndAgeFilteredSetups.filter{setup->patternSignalAgeCandles(setup,patternTimeframe)?.let{it<=ageLimit}?:false}
   val signalTabs=LinearLayout(this).apply{orientation=0;gravity=Gravity.CENTER_VERTICAL}
   val signalLabels=listOf("Confirmed\nBreakouts","Ready to\nBreak Out","Confirmed\nBreakdowns","Ready to\nBreak Down")
   val signalKeys=listOf("Breakout","Ready to Break Out","Breakdown","Ready to Break Down")
-  val signalCounts=signalKeys.map{status->qualityFilteredSetups.count{PatternScanAdapter.isCountedSetupStatus(it.status)&&it.targetLifecycleStatus!="ACHIEVED"&&it.status.equals(status,true)}}
+  val signalCounts=signalKeys.map{status->qualityAndAgeFilteredSetups.count{PatternScanAdapter.isCountedSetupStatus(it.status)&&it.targetLifecycleStatus!="ACHIEVED"&&it.status.equals(status,true)}}
   val signalIcons=listOf("↗","⌃","↘","⌄")
   signalKeys.forEachIndexed{idx,key->
    val selected=patternSignalFilter.equals(key,true)
@@ -4311,7 +4358,7 @@ private fun homeStockSearch(){
   signalKeys.forEach{status->
    if(patternSignalFilter!="All signals"&&!patternSignalFilter.equals(status,true))return@forEach
    heading(status,statusDescriptions[status]?: "Analytical chart-pattern status.")
-   val matches=qualityFilteredSetups.filter{!it.pattern.startsWith("Candlestick ·",true)&&it.status.equals(status,true)&&(!(status=="Breakout"||status=="Breakdown")||it.targetLifecycleStatus!="ACHIEVED")}.sortedWith(compareByDescending<PatternTradeSetup>{it.signalTimestamp}.thenByDescending{it.qualityScore})
+   val matches=qualityAndAgeFilteredSetups.filter{!it.pattern.startsWith("Candlestick ·",true)&&it.status.equals(status,true)&&(!(status=="Breakout"||status=="Breakdown")||it.targetLifecycleStatus!="ACHIEVED")}.sortedWith(compareByDescending<PatternTradeSetup>{it.signalTimestamp}.thenByDescending{it.qualityScore})
    if(matches.isEmpty())patternEmpty("No stocks in this status","No detections currently match this status for the selected index and timeframe.")
    else matches.take(100).forEach{setup->
     val bullish=setup.direction.equals("Bullish",true)
@@ -4319,7 +4366,7 @@ private fun homeStockSearch(){
    }
   }
   if(patternSignalFilter=="All signals"){
-   val achieved=qualityFilteredSetups.filter{!it.pattern.startsWith("Candlestick ·",true)&&(it.status=="Breakout"||it.status=="Breakdown")&&it.targetLifecycleStatus=="ACHIEVED"}.sortedWith(compareByDescending<PatternTradeSetup>{it.signalTimestamp}.thenByDescending{it.qualityScore})
+   val achieved=qualityAndAgeFilteredSetups.filter{!it.pattern.startsWith("Candlestick ·",true)&&(it.status=="Breakout"||it.status=="Breakdown")&&it.targetLifecycleStatus=="ACHIEVED"}.sortedWith(compareByDescending<PatternTradeSetup>{it.signalTimestamp}.thenByDescending{it.qualityScore})
    if(achieved.isNotEmpty()){
     heading("Achieved Targets","Completed measured-move targets · retained for historical review, excluded from active breakout/breakdown lists and active signal counts.")
     achieved.take(200).forEach{setup->
@@ -4327,7 +4374,7 @@ private fun homeStockSearch(){
       setup.ltp?:0.0,setup.neckline,0.0,setup.invalidationLevel,Double.NaN,Double.NaN,setup.status,setup)
     }
    }
-   val negated=qualityFilteredSetups.filter{!it.pattern.startsWith("Candlestick ·",true)&&it.status=="Negated"}.sortedWith(compareByDescending<PatternTradeSetup>{it.signalTimestamp}.thenByDescending{it.qualityScore})
+   val negated=qualityAndAgeFilteredSetups.filter{!it.pattern.startsWith("Candlestick ·",true)&&it.status=="Negated"}.sortedWith(compareByDescending<PatternTradeSetup>{it.signalTimestamp}.thenByDescending{it.qualityScore})
    if(negated.isNotEmpty()){
     heading("Failed / Negated Patterns","A previously confirmed breakout or breakdown that a later completed candle closed back through its neckline. Retained for review, excluded from active signal counts.")
     negated.take(100).forEach{setup->
@@ -4335,7 +4382,7 @@ private fun homeStockSearch(){
       setup.ltp?:0.0,setup.neckline,0.0,setup.invalidationLevel,Double.NaN,Double.NaN,"Negated",setup)
     }
    }
-   val detected=qualityFilteredSetups.filter{!it.pattern.startsWith("Candlestick ·",true)&&it.status=="Detected"}.sortedWith(compareByDescending<PatternTradeSetup>{it.signalTimestamp}.thenByDescending{it.qualityScore})
+   val detected=qualityAndAgeFilteredSetups.filter{!it.pattern.startsWith("Candlestick ·",true)&&it.status=="Detected"}.sortedWith(compareByDescending<PatternTradeSetup>{it.signalTimestamp}.thenByDescending{it.qualityScore})
    if(detected.isNotEmpty()||patternCandidates.isNotEmpty()){
     heading("Detected · Not Yet Classified","All currently valid formations, including those outside the 1% readiness band. Ready and confirmed signals remain separate. Quality is a structure score, not breakout probability.")
     detected.take(200).forEach{setup->
@@ -4375,7 +4422,7 @@ private fun homeStockSearch(){
     }
    }
   }
-  val candleObservations=qualityFilteredSetups.filter{it.pattern.startsWith("Candlestick ·",true)}
+  val candleObservations=qualityAndAgeFilteredSetups.filter{it.pattern.startsWith("Candlestick ·",true)}
    .sortedWith(compareByDescending<PatternTradeSetup>{it.signalTimestamp}.thenByDescending{it.qualityScore})
   if(candleObservations.isNotEmpty()){
    heading("Candlestick Observations","Independent latest-completed-candle signals; descriptive only, not chart formations or trade entries.")
