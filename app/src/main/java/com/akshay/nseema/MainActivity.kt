@@ -3800,7 +3800,7 @@ private fun homeStockSearch(){
   // remains in SharedPreferences; when the user returns to Patterns, rebuild the
   // task from the current Activity and resume automatically from that checkpoint.
   if(prefs.getBoolean("pattern_scan_active",false) && !PatternScanForegroundService.isRunning()){
-   patternScanButton?.postDelayed({
+   toolbar.postDelayed({
     if(!isFinishing && !patternLoading &&
        prefs.getBoolean("pattern_scan_active",false) &&
        !PatternScanForegroundService.isRunning()){
