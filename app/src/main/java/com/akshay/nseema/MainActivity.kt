@@ -3847,6 +3847,7 @@ private fun homeStockSearch(){
    if(token.isNullOrBlank()){toast("Connect Upstox first.");return@setOnClickListener}
    val scanUniverse=patternUniverse
    val scanTimeframe=patternTimeframe
+   val priorPatternSetups=patternSetups
    // One-time v4 migration: discard old completion checkpoints so every
    // constituent is rescanned with the current detector and geometry schema.
    if(prefs.getInt("pattern_scan_cache_version",0)<4){
@@ -4032,8 +4033,8 @@ private fun homeStockSearch(){
          candleBatch.candles,measuredMoveTarget)
         setups.add(PatternTradeSetup(stock.symbol,patternName,direction,status,null,0.0,0.0,null,null,context,d.qualityScore,boundary,result.ltp,d.atr,
          if(d.direction==ChartPatternEngine.Direction.BULLISH)d.lowerBoundary else if(d.direction==ChartPatternEngine.Direction.BEARISH)d.upperBoundary else 0.0,if(confirmedBreak)status else null,
-         measuredMoveTarget,confirmationVolume,if(confirmedBreak)averageConfirmationVolume else 0.0,confirmationRvol,targetLifecycleStatus,encodePatternGeometry(d,candleBatch.candles),d.detectedTimestamp,stateTimestamp=d.detectedTimestamp,
-         signalAgeCandles=completedCandleAge(d.detectedTimestamp,candleBatch.candles)))
+         measuredMoveTarget,confirmationVolume,if(confirmedBreak)averageConfirmationVolume else 0.0,confirmationRvol,targetLifecycleStatus,encodePatternGeometry(d,candleBatch.candles),priorPatternSetups.firstOrNull{old->old.symbol.equals(stock.symbol,true)&&old.pattern.equals(patternName,true)&&runCatching{JSONObject(old.savedGeometry).optLong("start_timestamp",0L)}.getOrDefault(0L)==d.startTimestamp}?.signalTimestamp?.takeIf{it>0L}?:d.detectedTimestamp,stateTimestamp=d.detectedTimestamp,
+         signalAgeCandles=completedCandleAge(priorPatternSetups.firstOrNull{old->old.symbol.equals(stock.symbol,true)&&old.pattern.equals(patternName,true)&&runCatching{JSONObject(old.savedGeometry).optLong("start_timestamp",0L)}.getOrDefault(0L)==d.startTimestamp}?.signalTimestamp?.takeIf{it>0L}?:d.detectedTimestamp,candleBatch.candles)))
        }
        // Run a second, isolated detector pass on the still-forming candle.
        // Provisional results are explicitly labelled and never enter simulation
