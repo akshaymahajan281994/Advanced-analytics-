@@ -561,7 +561,7 @@ private fun patternCacheKey(universe:String=patternUniverse,tf:String=patternTim
    }
    history=PatternEventLedger.append(history,PatternEventLedger.Snapshot(
     patternId,ChartPatternEngine.DETECTOR_VERSION,bar.timestamp,bar.close,upper,lower,
-    bar.high,bar.low,valid,targetPrice.takeIf{it.isFinite()&&it>0.0}
+    bar.high,bar.low,valid,targetPrice=targetPrice.takeIf{it.isFinite()&&it>0.0}
    ))
   }
   val latest=candles.last()
@@ -574,6 +574,27 @@ private fun patternCacheKey(universe:String=patternUniverse,tf:String=patternTim
   }
   savePatternEventLedger(universe,tf,patternId,history)
   return history
+ }
+ private fun recordPatternDevelopingLifecycleSnapshot(
+  universe:String,tf:String,symbol:String,detection:ChartPatternEngine.Detection,
+  candle:ChartPatternEngine.Candle,targetPrice:Double
+ ){
+  val patternId=listOf(symbol.uppercase(Locale.US),tf,detection.pattern.name,detection.direction.name,
+   detection.startTimestamp.toString()).joinToString("|")
+  val history=loadPatternEventLedger(universe,tf,patternId)
+  val offset=candle.timestamp.let{timestamp->
+   val indexDelta=if(detection.endTimestamp>0L&&timestamp>detection.endTimestamp)1 else 0
+   indexDelta
+  }
+  val upper=detection.upperBoundary+detection.upperSlope*offset
+  val lower=detection.lowerBoundary+detection.lowerSlope*offset
+  if(!upper.isFinite()||!lower.isFinite()||upper<=lower||lower<=0.0)return
+  val updated=PatternEventLedger.append(history,PatternEventLedger.Snapshot(
+   patternId,ChartPatternEngine.DETECTOR_VERSION,candle.timestamp,candle.close,upper,lower,
+   candle.high,candle.low,valid=true,completedCandle=false,
+   targetPrice=targetPrice.takeIf{it.isFinite()&&it>0.0}
+  ))
+  savePatternEventLedger(universe,tf,patternId,updated)
  }
  private fun savePatternResults(){savePatternResultsFor(patternUniverse,patternTimeframe,patternSetups,patternCandidates,patternStatus)}
  private fun savePatternResultsFor(universe:String,tf:String,setupsList:List<PatternTradeSetup>,candidateList:List<Pair<String,String>>,status:String){
@@ -2648,6 +2669,11 @@ private fun homeStockSearch(){
     }
     if(developing!=null) {
      val d=developing.detection
+     val developingBatch=PatternScanAdapter.parseDevelopingRows(completed,openRows,patternTimeframe,now)
+     developingBatch?.candles?.lastOrNull()?.let{activeBar->
+      recordPatternDevelopingLifecycleSnapshot(patternUniverse,patternTimeframe,setup.symbol,d,
+       activeBar,setup.tentativeTarget)
+     }
      val boundary=when(d.direction){ChartPatternEngine.Direction.BULLISH->d.upperBoundary;ChartPatternEngine.Direction.BEARISH->d.lowerBoundary;else->if(d.upperDistanceAtr<=d.lowerDistanceAtr)d.upperBoundary else d.lowerBoundary}
      val invalidation=when(d.direction){ChartPatternEngine.Direction.BULLISH->d.lowerBoundary;ChartPatternEngine.Direction.BEARISH->d.upperBoundary;else->0.0}
      refreshed[key]=setup.copy(neckline=boundary,ltp=d.latestClose,atr=d.atr,invalidationLevel=invalidation,qualityScore=d.qualityScore,
