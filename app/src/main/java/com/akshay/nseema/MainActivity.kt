@@ -3977,23 +3977,25 @@ private fun homeStockSearch(){
          detection=d,candles=candleBatch.candles,
          triggerLevel=triggerLevel
         )?:0.0
+        val targetIsBullish=PatternMeasuredMoveTargets.isBullishProjection(d)
         // A target is achieved only by a traded high/low on or after the first
         // completed candle that confirmed this exact formation's trigger.
         val confirmationIndex=if(confirmedBreak) (d.endIndex+1 until candleBatch.candles.size).firstOrNull{index->
-         val slopedBoundary=when(d.direction){
-          ChartPatternEngine.Direction.BULLISH->d.upperBoundary+d.upperSlope*(index-d.endIndex)
-          ChartPatternEngine.Direction.BEARISH->d.lowerBoundary+d.lowerSlope*(index-d.endIndex)
-          ChartPatternEngine.Direction.NEUTRAL->triggerLevel
+         val slopedBoundary=when{
+          d.direction==ChartPatternEngine.Direction.BULLISH->d.upperBoundary+d.upperSlope*(index-d.endIndex)
+          d.direction==ChartPatternEngine.Direction.BEARISH->d.lowerBoundary+d.lowerSlope*(index-d.endIndex)
+          targetIsBullish->d.upperBoundary+d.upperSlope*(index-d.endIndex)
+          else->d.lowerBoundary+d.lowerSlope*(index-d.endIndex)
          }
-         slopedBoundary>0.0&&if(d.direction==ChartPatternEngine.Direction.BULLISH)candleBatch.candles[index].close>slopedBoundary
+         slopedBoundary>0.0&&if(targetIsBullish)candleBatch.candles[index].close>slopedBoundary
          else candleBatch.candles[index].close<slopedBoundary
         } else null
         val targetHit=if(measuredMoveTarget>0.0&&confirmationIndex!=null) PatternTargetLifecycle.firstHit(
          candleBatch.candles.map{bar->PatternTargetLifecycle.Bar(bar.timestamp,bar.high,bar.low)},
-         measuredMoveTarget,d.direction==ChartPatternEngine.Direction.BULLISH,confirmationIndex
+         measuredMoveTarget,targetIsBullish,confirmationIndex
         ) else null
         val liveTargetHit=measuredMoveTarget>0.0&&result.ltp?.let{price->
-         if(d.direction==ChartPatternEngine.Direction.BULLISH)price>=measuredMoveTarget else price<=measuredMoveTarget
+         if(targetIsBullish)price>=measuredMoveTarget else price<=measuredMoveTarget
         }==true
         val targetLifecycleStatus=when{
          targetHit!=null||liveTargetHit->"ACHIEVED"
