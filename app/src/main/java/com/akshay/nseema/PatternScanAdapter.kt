@@ -50,10 +50,8 @@ internal object PatternScanAdapter {
             ChartPatternEngine.Direction.BEARISH ->
                 detection.lowerBoundary + detection.lowerSlope * (index - formationEndIndex)
             ChartPatternEngine.Direction.NEUTRAL -> when (detection.status) {
-                ChartPatternEngine.Status.BREAKOUT ->
-                    detection.upperBoundary + detection.upperSlope * (index - formationEndIndex)
-                ChartPatternEngine.Status.BREAKDOWN ->
-                    detection.lowerBoundary + detection.lowerSlope * (index - formationEndIndex)
+                ChartPatternEngine.Status.BREAKOUT -> detection.upperBoundary
+                ChartPatternEngine.Status.BREAKDOWN -> detection.lowerBoundary
                 else -> detection.neckline ?: if (detection.upperDistanceAtr <= detection.lowerDistanceAtr)
                     detection.upperBoundary else detection.lowerBoundary
             }
