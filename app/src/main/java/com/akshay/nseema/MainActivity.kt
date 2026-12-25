@@ -4051,7 +4051,7 @@ private fun homeStockSearch(){
          val context="PROVISIONAL · Developing candle · May change before candle close · Pattern quality %d/100 · %d confirmed swings · %s".format(Locale.US,d.qualityScore,d.swingPoints.size,liveVolumeText)
          setups.add(PatternTradeSetup(stock.symbol,patternName,direction,"DEVELOPING · PROVISIONAL",null,0.0,0.0,null,null,context,d.qualityScore,boundary,result.ltp,d.atr,
           if(d.direction==ChartPatternEngine.Direction.BULLISH)d.lowerBoundary else if(d.direction==ChartPatternEngine.Direction.BEARISH)d.upperBoundary else 0.0,
-          signalTimestamp=d.swingPoints.maxOfOrNull{p->completed.candles.getOrNull(p.confirmedIndex)?.timestamp?:0L}?:d.startTimestamp,
+          signalTimestamp=d.swingPoints.maxOfOrNull{p->candleBatch.candles.getOrNull(p.confirmedIndex)?.timestamp?:0L}?:d.startTimestamp,
           stateTimestamp=d.detectedTimestamp))
         }
        }
