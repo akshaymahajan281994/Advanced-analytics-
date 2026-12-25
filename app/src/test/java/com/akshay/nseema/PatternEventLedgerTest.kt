@@ -90,6 +90,15 @@ class PatternEventLedgerTest {
         assertEquals(original, events)
     }
 
+    @Test fun targetHitThenReturnInsideIsNotMislabelledAsFailedBreakout() {
+        var events = PatternEventLedger.append(emptyList(), snapshot(1, 100.0))
+        events = PatternEventLedger.append(events, snapshot(2, 111.0, high = 112.0, target = 110.0))
+        events = PatternEventLedger.append(events, snapshot(3, 102.0))
+        assertTrue(events.any { it.type == PatternEventLedger.EventType.TARGET_ACHIEVED })
+        assertTrue(events.any { it.type == PatternEventLedger.EventType.RETURNED_INSIDE })
+        assertTrue(events.none { it.type == PatternEventLedger.EventType.FAILED_BREAKOUT })
+    }
+
     @Test fun laterBreakoutCyclesAreRecordedAfterFailedAttempt() {
         var events = PatternEventLedger.append(emptyList(), snapshot(1, 100.0))
         events = PatternEventLedger.append(events, snapshot(2, 106.0))
