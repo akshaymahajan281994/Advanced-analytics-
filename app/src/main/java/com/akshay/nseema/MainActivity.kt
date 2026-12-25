@@ -4221,7 +4221,7 @@ private fun homeStockSearch(){
   val signalTabs=LinearLayout(this).apply{orientation=0;gravity=Gravity.CENTER_VERTICAL}
   val signalLabels=listOf("Confirmed\nBreakouts","Ready to\nBreak Out","Confirmed\nBreakdowns","Ready to\nBreak Down")
   val signalKeys=listOf("Breakout","Ready to Break Out","Breakdown","Ready to Break Down")
-  val signalCounts=signalKeys.map{status->countedSetups.count{it.status.equals(status,true)}}
+  val signalCounts=signalKeys.map{status->qualityFilteredSetups.count{PatternScanAdapter.isCountedSetupStatus(it.status)&&it.targetLifecycleStatus!="ACHIEVED"&&it.status.equals(status,true)}}
   val signalIcons=listOf("↗","⌃","↘","⌄")
   signalKeys.forEachIndexed{idx,key->
    val selected=patternSignalFilter.equals(key,true)
