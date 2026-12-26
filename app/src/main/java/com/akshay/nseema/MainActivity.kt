@@ -3200,7 +3200,9 @@ private fun homeStockSearch(){
      if(!isFreshHistoricalSignal(signalIndex))null else{
       patternSpecificSignals++
       val detection=detectionAt(signalIndex)?:return@run null
-      val historicalPrefix=simulationBars.take(signalIndex+1).takeLast(300)
+      val historicalPrefix=simulationBars.take(signalIndex+1).takeLast(300).mapIndexed{index,bar->
+       ChartPatternEngine.Candle(index+1L,bar.open,bar.high,bar.low,bar.close)
+      }
       val historicalBullish=PatternMeasuredMoveTargets.isBullishProjection(detection)
       val historicalTrigger=detection.neckline?.takeIf{it.isFinite()&&it>0.0}?:when(detection.pattern){
        ChartPatternEngine.PatternType.BEARISH_RESISTANCE_RETEST->detection.upperBoundary
