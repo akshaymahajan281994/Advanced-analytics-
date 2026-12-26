@@ -425,7 +425,10 @@ internal object PatternBacktestEngine {
         val extendedTargetFirst: Int = 0,
         val extendedStopFirst: Int = 0,
         val extendedStillUnresolved: Int = 0,
-        val extendedHorizonBars: Int = 0
+        val extendedHorizonBars: Int = 0,
+        val medianAdditionalBarsToTarget: Double? = null,
+        val medianAdditionalBarsToStop: Double? = null,
+        val medianAdditionalBarsToResolution: Double? = null
     )
 
     data class MonteCarloResult(
@@ -501,6 +504,8 @@ internal object PatternBacktestEngine {
             var extTarget = 0
             var extStop = 0
             var extOpen = 0
+            val extTargetTimes = mutableListOf<Double>()
+            val extStopTimes = mutableListOf<Double>()
         }
 
         // All completed candles feed the live forecast, including the most recent ones.
@@ -591,7 +596,13 @@ internal object PatternBacktestEngine {
                                 bucket.targetReturns += r
                                 bucket.targetTimes += step.toDouble()
                             }
-                        } else if (hitStop) bucket.extStop++ else bucket.extTarget++
+                        } else if (hitStop) {
+                            bucket.extStop++
+                            bucket.extStopTimes += (step - horizonBars).toDouble()
+                        } else {
+                            bucket.extTarget++
+                            bucket.extTargetTimes += (step - horizonBars).toDouble()
+                        }
                         resolved = true
                         break
                     }
@@ -664,7 +675,10 @@ internal object PatternBacktestEngine {
                 extendedTargetFirst = b.extTarget,
                 extendedStopFirst = b.extStop,
                 extendedStillUnresolved = b.extOpen,
-                extendedHorizonBars = horizonBars * 2
+                extendedHorizonBars = horizonBars * 2,
+                medianAdditionalBarsToTarget = percentile(b.extTargetTimes.sorted(), .50),
+                medianAdditionalBarsToStop = percentile(b.extStopTimes.sorted(), .50),
+                medianAdditionalBarsToResolution = percentile((b.extTargetTimes + b.extStopTimes).sorted(), .50)
             )
         }
 
