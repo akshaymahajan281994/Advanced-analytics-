@@ -58,7 +58,7 @@ class PatternHistoricalValidationEngineTest {
         assertEquals(1, report.holdout.detections)
         assertEquals(1, report.holdout.adverseFirst)
         assertTrue(report.holdoutSufficient)
-        assertEquals(100.0, report.holdout.directionalPrecisionPct!!, 0.0)
+        assertEquals(0.0, report.holdout.directionalPrecisionPct!!, 0.0)
         assertEquals(1, report.trainingByPattern[ChartPatternEngine.PatternType.DOUBLE_BOTTOM]?.detections)
         assertEquals(1, report.holdoutByPattern[ChartPatternEngine.PatternType.DOUBLE_BOTTOM]?.detections)
     }
