@@ -30,7 +30,7 @@ class PatternHistoricalValidationEngineTest {
                 ChartPatternEngine.Detection(
                     pattern = ChartPatternEngine.PatternType.DOUBLE_BOTTOM,
                     direction = ChartPatternEngine.Direction.BULLISH,
-                    status = ChartPatternEngine.Status.DETECTED,
+                    status = ChartPatternEngine.Status.BREAKOUT,
                     startIndex = index,
                     endIndex = index,
                     startTimestamp = prefix[index].timestamp,
@@ -91,7 +91,7 @@ class PatternHistoricalValidationEngineTest {
                     ChartPatternEngine.Detection(
                         pattern = ChartPatternEngine.PatternType.DOUBLE_BOTTOM,
                         direction = ChartPatternEngine.Direction.BULLISH,
-                        status = ChartPatternEngine.Status.DETECTED,
+                        status = ChartPatternEngine.Status.BREAKOUT,
                         startIndex = local,
                         endIndex = local,
                         startTimestamp = prefix[local].timestamp,
@@ -141,7 +141,7 @@ class PatternHistoricalValidationEngineTest {
                 ChartPatternEngine.Detection(
                     pattern = ChartPatternEngine.PatternType.DOUBLE_BOTTOM,
                     direction = ChartPatternEngine.Direction.BULLISH,
-                    status = ChartPatternEngine.Status.DETECTED,
+                    status = ChartPatternEngine.Status.BREAKOUT,
                     startIndex = index, endIndex = index,
                     startTimestamp = prefix[index].timestamp,
                     detectedTimestamp = prefix[index].timestamp,
