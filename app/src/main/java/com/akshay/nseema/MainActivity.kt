@@ -3013,23 +3013,12 @@ private fun homeStockSearch(){
       formationStart(signalIndex,current)!=formationStart(signalIndex-1,previous)||
       formationEnd(signalIndex,current)!=formationEnd(signalIndex-1,previous)
     }
-    fun structuralSimulationLevels(d:ChartPatternEngine.Detection,entry:Double):PatternBacktestEngine.Levels?{
-     val formationHeight=d.upperBoundary-d.lowerBoundary
-     if(!formationHeight.isFinite()||formationHeight<=0.0||entry<=0.0)return null
-     val stop=if(bullish)d.lowerBoundary else d.upperBoundary
-     val target=if(bullish)d.upperBoundary+formationHeight else d.lowerBoundary-formationHeight
-     if(bullish&&!(stop<entry&&target>entry))return null
-     if(!bullish&&!(target<entry&&stop>entry))return null
-     return PatternBacktestEngine.Levels(entry,stop,target,bullish)
-    }
-    // Fetch today's live price first. Simulate forward from this price to
-    // the exact target/invalidation displayed on the selected pattern card.
+    // Fetch today's live price, then use the same pattern-measured target
+    // methodology as the indicative target displayed on the pattern card.
     val livePrice=runCatching{fetchLtp(token,instrumentKey)}.getOrNull()
      ?.takeIf{it.isFinite()&&it>0}?:bars.lastOrNull()?.close?:0.0
-    // Pattern cards intentionally carry no trade levels. Build simulation-only
-    // barriers from the analytical formation height; use a legacy setup only
-    // when it contains valid, non-placeholder prices.
-    val latestDetection=analyticalCandles.takeLast(300).let{candles->
+    val simulationPatternCandles=analyticalCandles.takeLast(300)
+    val latestDetection=simulationPatternCandles.let{candles->
      val matches=ChartPatternEngine.detect(candles,timeframe=tf).filter{d->
       d.pattern.name.replace('_',' ').equals(requestedPattern,true)&&
        (when(d.direction){ChartPatternEngine.Direction.BULLISH->bullish;ChartPatternEngine.Direction.BEARISH->!bullish;ChartPatternEngine.Direction.NEUTRAL->(d.upperDistanceAtr<=d.lowerDistanceAtr)==bullish})
@@ -3041,23 +3030,19 @@ private fun homeStockSearch(){
       kotlin.math.abs(level-selectedLevel)
      }
     }
-    // Rebuild barriers from the latest detected geometry, not stale legacy card values.
-    val structuralLevels=latestDetection?.let{structuralSimulationLevels(it,livePrice)}
-    val recentAtr=bars.takeLast(15).let{window->
-     if(window.size<2)0.0 else window.drop(1).mapIndexed{index,b->
-      val previous=window[index].close
-      maxOf(b.high-b.low,kotlin.math.abs(b.high-previous),kotlin.math.abs(b.low-previous))
-     }.average()
+    // One source of truth: pattern measured-move target from the same trigger
+    // convention used by the card; opposing structural boundary is invalidation.
+    val simulationBullish=latestDetection?.let{PatternMeasuredMoveTargets.isBullishProjection(it)}?:bullish
+    val simulationTrigger=latestDetection?.let{d->
+     d.neckline?.takeIf{it.isFinite()&&it>0.0}?:when(d.direction){
+      ChartPatternEngine.Direction.BULLISH->d.upperBoundary
+      ChartPatternEngine.Direction.BEARISH->d.lowerBoundary
+      ChartPatternEngine.Direction.NEUTRAL->if(simulationBullish)d.upperBoundary else d.lowerBoundary
+     }
     }
-    val atrFallback=if(livePrice>0&&recentAtr.isFinite()&&recentAtr>0){
-     val risk=recentAtr*1.5
-     val reward=recentAtr*2.0
-     if(bullish)PatternBacktestEngine.Levels(livePrice,livePrice-risk,livePrice+reward,true)
-     else PatternBacktestEngine.Levels(livePrice,livePrice+risk,livePrice-reward,false)
-    }else null
-    val currentLevels=structuralLevels?.takeIf{if(bullish)it.stop<livePrice&&it.target>livePrice else it.target<livePrice&&it.stop>livePrice}?:atrFallback
-    val cardTarget=currentLevels?.target?:0.0
-    val cardStop=currentLevels?.stop?:0.0
+    val cardTarget=if(latestDetection!=null&&simulationTrigger!=null)
+     PatternMeasuredMoveTargets.calculate(latestDetection,simulationPatternCandles,simulationTrigger)?:0.0 else 0.0
+    val cardStop=latestDetection?.let{d->if(simulationBullish)d.lowerBoundary else d.upperBoundary}?:0.0
     val levelsValid=livePrice>0&&cardTarget>0&&cardStop>0&&
      if(bullish)cardStop<livePrice&&cardTarget>livePrice else cardTarget<livePrice&&cardStop>livePrice
     // Pattern occurrence counts govern confidence, not whether a price-path
