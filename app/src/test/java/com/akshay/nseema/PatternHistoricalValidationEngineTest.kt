@@ -54,9 +54,9 @@ class PatternHistoricalValidationEngineTest {
         assertEquals(95, largestPrefix)
         assertEquals(70, report.splitIndex)
         assertEquals(1, report.training.detections)
-        assertEquals(1, report.training.favourableFirst)
+        assertEquals(1, report.training.adverseFirst)
         assertEquals(1, report.holdout.detections)
-        assertEquals(1, report.holdout.favourableFirst)
+        assertEquals(1, report.holdout.adverseFirst)
         assertTrue(report.holdoutSufficient)
         assertEquals(100.0, report.holdout.directionalPrecisionPct!!, 0.0)
         assertEquals(1, report.trainingByPattern[ChartPatternEngine.PatternType.DOUBLE_BOTTOM]?.detections)
@@ -131,7 +131,7 @@ class PatternHistoricalValidationEngineTest {
 
     @Test fun sameBarTouchesOfBothBoundariesAreMarkedAmbiguous() {
         val input = candles().toMutableList()
-        input[33] = input[33].copy(high = 106.0, low = 94.0, close = 100.0)
+        input[33] = input[33].copy(open = 100.0, high = 106.0, low = 94.0, close = 100.0)
         val report = PatternHistoricalValidationEngine.replay(
             candles = input, horizonBars = 5, trainingFraction = 0.70,
             minimumHoldoutEvents = 1
