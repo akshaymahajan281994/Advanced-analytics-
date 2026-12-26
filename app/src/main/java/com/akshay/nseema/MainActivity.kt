@@ -3066,25 +3066,28 @@ private fun homeStockSearch(){
     if(simulationMode=="monte_carlo"){
     val mcCacheId=(symbol+"_"+pattern+"_"+tf).replace(Regex("[^A-Za-z0-9_]"),"_")
     getSharedPreferences("pattern_simulation_cache",MODE_PRIVATE).edit().remove(mcCacheId+"_mc").apply()
-    updateSimulationStage("Running 200,000 Monte Carlo paths · 100,000 per model…")
+    updateSimulationStage("Running 40,000 Monte Carlo paths · 20,000 per model…")
     val monteCarlo=if(levelsValid&&simulationBars.size>=60){
      PatternBacktestEngine.runMonteCarlo(
       bars=simulationBars,bullish=bullish,horizonBars=horizon,
       entryPrice=livePrice,targetPrice=cardTarget,stopPrice=cardStop,
-      pathCountPerModel=100_000,seed=(symbol+tf+pattern).hashCode(),
-      onProgress={done->if(done%2048==0)updateSimulationStage("Running Monte Carlo · "+done+" / 200,000 paths…")}
+      pathCountPerModel=20_000,seed=(symbol+tf+pattern).hashCode(),
+      onProgress={done->if(done%512==0)updateSimulationStage("Running Monte Carlo · "+done+" / 40,000 paths…")},
+       periodsPerYear=when(tf){"Daily"->252.0;"Weekly"->52.0;"Monthly"->12.0;"30 Min"->3276.0;"1 Hour"->1750.0;"2 Hour"->1000.0;"4 Hour"->500.0;else->252.0}
      )
     }else null
     updateSimulationStage("Stress-testing low and high volatility regimes…")
     val lowVolatility=if(monteCarlo!=null&&levelsValid)PatternBacktestEngine.runMonteCarlo(
       bars=simulationBars,bullish=bullish,horizonBars=horizon,entryPrice=livePrice,
       targetPrice=cardTarget,stopPrice=cardStop,pathCountPerModel=10_000,
-      seed=(symbol+tf+pattern+"_LOW_VOL").hashCode(),volatilityMultiplier=0.75
+      seed=(symbol+tf+pattern+"_LOW_VOL").hashCode(),volatilityMultiplier=0.75,
+      periodsPerYear=when(tf){"Daily"->252.0;"Weekly"->52.0;"Monthly"->12.0;"30 Min"->3276.0;"1 Hour"->1750.0;"2 Hour"->1000.0;"4 Hour"->500.0;else->252.0}
     )else null
     val highVolatility=if(monteCarlo!=null&&levelsValid)PatternBacktestEngine.runMonteCarlo(
       bars=simulationBars,bullish=bullish,horizonBars=horizon,entryPrice=livePrice,
       targetPrice=cardTarget,stopPrice=cardStop,pathCountPerModel=10_000,
-      seed=(symbol+tf+pattern+"_HIGH_VOL").hashCode(),volatilityMultiplier=1.25
+      seed=(symbol+tf+pattern+"_HIGH_VOL").hashCode(),volatilityMultiplier=1.25,
+      periodsPerYear=when(tf){"Daily"->252.0;"Weekly"->52.0;"Monthly"->12.0;"30 Min"->3276.0;"1 Hour"->1750.0;"2 Hour"->1000.0;"4 Hour"->500.0;else->252.0}
     )else null
     runOnUiThread{
       val report=buildString{
@@ -3098,7 +3101,7 @@ private fun homeStockSearch(){
         .append(" · excluded ").append(uniqueCandleRows.size-rows.size).append("\n")
        append("Indicator warm-up excluded from signal evaluation: ").append(simulationWarmupBars).append(" candles\n")
        append("Simulation horizon: ").append(horizon).append(" ").append(if(tf=="Weekly")"weeks" else if(tf=="Monthly")"months" else "timeframe candles").append(" · timeframe-specific candle data and ATR\n")
-       append("SIMULATION: MONTE CARLO · 200,000 PATHS\n")
+       append("SIMULATION: MONTE CARLO · 40,000 PATHS\n")
        append("Projection starts from latest LTP: ").append(money(livePrice)).append("\n")
        append("Card target / invalidation: ").append(if(cardTarget>0)money(cardTarget) else "Unavailable")
         .append(" / ").append(if(cardStop>0)money(cardStop) else "Unavailable").append("\n")
@@ -3282,6 +3285,7 @@ private fun homeStockSearch(){
          .append(" · directional precision ")
          .append(m.directionalPrecisionPct?.let { String.format(Locale.US,"%.1f%%",it) } ?: "—")
        }
+       append("\nATR-matched baseline holdout precision: ").append(historicalValidation.baselineHoldoutPrecisionPct?.let { String.format(Locale.US, "%.1f%%", it) } ?: "—")
        append("\nPrecision excludes same-bar and unresolved outcomes; results are historical diagnostics, not forecasts.")
        if (!historicalValidation.holdoutSufficient) append("\nWARNING: overall holdout sample is below the minimum; do not treat precision as reliable.")
       }
@@ -3567,7 +3571,7 @@ private fun homeStockSearch(){
   monte.addView(monteHeader)
   monteHeader.setOnClickListener{monteCarloSimulationExpanded=!monteCarloSimulationExpanded;render("Pattern Analysis")}
   if(monteCarloSimulationExpanded){
-   monte.addView(txt("200,000 hypothetical paths · 100,000 per model · P1/P5/P50/P95/P99 · CVaR 5%/1%.",10f,muted()).apply{setPadding(0,dp(8),0,dp(9))})
+   monte.addView(txt("40,000 hypothetical paths · 20,000 per model · P1/P5/P50/P95/P99 · CVaR 5%/1%.",10f,muted()).apply{setPadding(0,dp(8),0,dp(9))})
    monte.addView(btn(if(simulationRunning&&selectedSimulation=="Monte Carlo Simulation")"Running…" else "▶  Run Monte Carlo Simulation",true){if(!simulationRunning){selectedSimulation="Monte Carlo Simulation";simulationRunning=true;simulationProgressMessage="Starting Monte Carlo Simulation…";render("Pattern Analysis");openPatternBacktest(analysisReportSymbol,analysisReportPattern,analysisBullish,"monte_carlo")}},LinearLayout.LayoutParams(-1,-2))
   }
   content.addView(monte,LinearLayout.LayoutParams(-1,-2).apply{bottomMargin=dp(5)})
