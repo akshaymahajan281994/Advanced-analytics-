@@ -3200,7 +3200,27 @@ private fun homeStockSearch(){
      if(!isFreshHistoricalSignal(signalIndex))null else{
       patternSpecificSignals++
       val detection=detectionAt(signalIndex)?:return@run null
-      val levels=structuralSimulationLevels(detection,simulationBars[signalIndex].close)
+      val historicalPrefix=simulationBars.take(signalIndex+1).takeLast(300)
+      val historicalBullish=PatternMeasuredMoveTargets.isBullishProjection(detection)
+      val historicalTrigger=detection.neckline?.takeIf{it.isFinite()&&it>0.0}?:when(detection.pattern){
+       ChartPatternEngine.PatternType.BEARISH_RESISTANCE_RETEST->detection.upperBoundary
+       ChartPatternEngine.PatternType.BULLISH_SUPPORT_RETEST->detection.lowerBoundary
+       ChartPatternEngine.PatternType.BULLISH_TRENDLINE_RETEST,
+       ChartPatternEngine.PatternType.BEARISH_TRENDLINE_RETEST->if(historicalBullish)detection.upperBoundary else detection.lowerBoundary
+       ChartPatternEngine.PatternType.RISING_WEDGE->detection.lowerBoundary
+       ChartPatternEngine.PatternType.FALLING_WEDGE->detection.upperBoundary
+       else->if(historicalBullish)detection.upperBoundary else detection.lowerBoundary
+      }
+      val historicalTarget=PatternMeasuredMoveTargets.calculate(detection,historicalPrefix,historicalTrigger)
+      val historicalInvalidation=if(historicalBullish)detection.lowerBoundary else detection.upperBoundary
+      val historicalEntry=simulationBars[signalIndex].close
+      val levels=historicalTarget?.takeIf{it.isFinite()&&it>0.0}?.let{target->
+       if(historicalBullish&&historicalInvalidation<historicalEntry&&target>historicalEntry)
+        PatternBacktestEngine.Levels(historicalEntry,historicalInvalidation,target,true)
+       else if(!historicalBullish&&target<historicalEntry&&historicalInvalidation>historicalEntry)
+        PatternBacktestEngine.Levels(historicalEntry,historicalInvalidation,target,false)
+       else null
+      }
       if(levels!=null)validStructuralSetups++
       levels
      }
