@@ -479,223 +479,247 @@ internal object PatternBacktestEngine {
     fun runMonteCarlo(
         bars: List<Bar>, bullish: Boolean, horizonBars: Int,
         entryPrice: Double, targetPrice: Double, stopPrice: Double,
-        pathCountPerModel: Int = 10_000, seed: Int = 42,
+        pathCountPerModel: Int = 20_000, seed: Int = 42,
         onProgress: ((Int) -> Unit)? = null,
-        volatilityMultiplier: Double = 1.0
+        volatilityMultiplier: Double = 1.0,
+        periodsPerYear: Double = 252.0
     ): MonteCarloResult? {
         if (bars.size < 60 || horizonBars < 1 || entryPrice <= 0.0 ||
             targetPrice <= 0.0 || stopPrice <= 0.0 || pathCountPerModel < 100) return null
-        val atr = atrAbsAt(bars, bars.lastIndex) ?: return null
         if ((bullish && !(stopPrice < entryPrice && targetPrice > entryPrice)) ||
             (!bullish && !(targetPrice < entryPrice && stopPrice > entryPrice))) return null
+        val atr = atrAbsAt(bars, bars.lastIndex) ?: return null
 
-        data class ReturnBar(val logReturn: Double, val openGapLog: Double,
-                             val upExcursion: Double, val downExcursion: Double)
-        data class Bucket(
-            var target: Int = 0, var stop: Int = 0, var unresolved: Int = 0,
-            val targetTimes: MutableList<Double> = mutableListOf(),
-            val stopTimes: MutableList<Double> = mutableListOf(),
-            val terminal: MutableList<Double> = mutableListOf(),
-            val targetReturns: MutableList<Double> = mutableListOf(),
-            val stopReturns: MutableList<Double> = mutableListOf(),
-            val unresolvedReturns: MutableList<Double> = mutableListOf(),
-            var extendedTarget: Int = 0,
-            var extendedStop: Int = 0,
-            var extendedUnresolved: Int = 0
-        )
-        val fullHistory = bars.zipWithNext().mapNotNull { (p,b) ->
-            if (p.close<=0 || b.close<=0 || b.open<=0 || b.high<b.low) null else {
-                val up=(b.high/p.close-1.0).coerceAtLeast(0.0)
-                val down=(1.0-b.low/p.close).coerceAtLeast(0.0)
-                ReturnBar(ln(b.close/p.close),ln(b.open/p.close),up,down)
-            }
+        data class Sample(val move: Double, val gap: Double, val up: Double, val down: Double)
+        class Bucket {
+            val terminal = mutableListOf<Double>()
+            val targetReturns = mutableListOf<Double>()
+            val stopReturns = mutableListOf<Double>()
+            val openReturns = mutableListOf<Double>()
+            val targetTimes = mutableListOf<Double>()
+            val stopTimes = mutableListOf<Double>()
+            var extTarget = 0
+            var extStop = 0
+            var extOpen = 0
         }
-        if(fullHistory.size<100)return null
-        // Strict chronological split: model fitting and path resampling use
-        // only the first 70%; the final 30% is held out from model fitting.
-        val trainingSize=(fullHistory.size*0.70).toInt().coerceAtLeast(50)
-        val history=fullHistory.take(trainingSize)
-        val holdoutReturns=fullHistory.drop(trainingSize).map{it.logReturn}
-        if(holdoutReturns.size<20)return null
-        val returns=history.map{it.logReturn}
-        val mean=returns.average()
-        val centered=returns.map{it-mean}
-        val variance=centered.map{it*it}.average()
-        if(!variance.isFinite()||variance<=1e-12)return null
-        val garch=fitGarch11(centered) ?: return null
-        val currentAtrPct=atr/bars.last().close
-        val histRange=history.map{it.upExcursion+it.downExcursion}.average()
-        val regimeScale=(currentAtrPct/(histRange/2.0).coerceAtLeast(0.0001)).coerceIn(0.60,1.80)*volatilityMultiplier.coerceIn(0.60,1.60)
-        val historicalRandom=Random(seed.toLong() xor 0x4A17L)
-        val garchRandom=Random(seed.toLong() xor 0x6C39L)
-        val averageBlockLength=optimalBlockLength(centered).coerceIn(2.0,20.0)
-        val blockLength=averageBlockLength.toInt().coerceAtLeast(2)
-        val residuals=garch.residuals
-        if(residuals.size<30)return null
-        val historical=Bucket()
-        val garchBucket=Bucket()
-        val costPct=0.20
-        var completed=0
-        fun evaluatePath(useGarch:Boolean, bucket:Bucket){
-            val random=if(useGarch)garchRandom else historicalRandom
-            if(Thread.currentThread().isInterrupted) throw InterruptedException("Simulation cancelled")
-            var close=entryPrice;var outcome=0;var hitAt=0
-            var blockStart=0;var blockOffset=blockLength
-            var conditionalVariance=garch.variance*regimeScale*regimeScale
-            var previousInnovation=0.0
-            for(step in 1..horizonBars){
-                if(Thread.currentThread().isInterrupted) throw InterruptedException("Simulation cancelled")
-                if(blockOffset>=blockLength){
-                    blockStart=random.nextInt((if(useGarch)residuals.size else history.size)-blockLength+1)
-                    blockOffset=0
-                }
-                val idx=(blockStart+blockOffset).coerceAtMost(if(useGarch)residuals.lastIndex else history.lastIndex)
-                blockOffset++
-                val open:Double;val nextClose:Double;val high:Double;val low:Double
-                if(!useGarch){
-                    val sample=history[idx]
-                    open=(close*exp(sample.openGapLog*regimeScale)).coerceAtLeast(0.01)
-                    nextClose=(close*exp(sample.logReturn*regimeScale)).coerceAtLeast(0.01)
-                    high=max(max(open,nextClose),close*(1.0+sample.upExcursion*regimeScale))
-                    low=min(min(open,nextClose),(close*(1.0-sample.downExcursion*regimeScale)).coerceAtLeast(0.01))
-                }else{
-                    val z=residuals[idx]
-                    val innovation=sqrt(conditionalVariance)*z
-                    val logMove=mean.coerceIn(-sqrt(garch.variance)*0.20,sqrt(garch.variance)*0.20)*regimeScale+innovation
-                    val gap=(history[idx].openGapLog*regimeScale).coerceIn(-0.15,0.15)
-                    open=(close*exp(gap)).coerceAtLeast(0.01)
-                    nextClose=(close*exp(logMove)).coerceAtLeast(0.01)
-                    val conditionalScale=(sqrt(conditionalVariance/garch.variance.coerceAtLeast(1e-12))).coerceIn(0.40,2.50)
-                    val up=(history[idx].upExcursion*conditionalScale).coerceAtMost(0.25)
-                    val down=(history[idx].downExcursion*conditionalScale).coerceAtMost(0.25)
-                    high=max(max(open,nextClose),close*(1.0+up))
-                    low=min(min(open,nextClose),(close*(1.0-down)).coerceAtLeast(0.01))
-                    previousInnovation=innovation
-                    conditionalVariance=(garch.omega*regimeScale*regimeScale+
-                        garch.alpha*previousInnovation*previousInnovation+
-                        garch.beta*conditionalVariance).coerceAtLeast(1e-12)
-                }
-                val stopTouched=if(bullish)low<=stopPrice else high>=stopPrice
-                val targetTouched=if(bullish)high>=targetPrice else low<=targetPrice
-                if(stopTouched||targetTouched){
-                    outcome=if(stopTouched)-1 else 1
-                    hitAt=step
-                    break
-                }
-                close=nextClose
-            }
-            when(outcome){
-                1->{val r=abs(targetPrice-entryPrice)/entryPrice*100.0-costPct;bucket.target++;bucket.targetTimes+=hitAt.toDouble();bucket.targetReturns+=r;bucket.terminal+=r}
-                -1->{val r=-abs(stopPrice-entryPrice)/entryPrice*100.0-costPct;bucket.stop++;bucket.stopTimes+=hitAt.toDouble();bucket.stopReturns+=r;bucket.terminal+=r}
-                else->{
-                    val r=(close/entryPrice-1.0)*100.0*(if(bullish)1.0 else -1.0)-costPct
-                    bucket.unresolved++;bucket.unresolvedReturns+=r;bucket.terminal+=r
-                    // Separate continuation diagnostic: original target/stop
-                    // probabilities remain frozen at the primary horizon.
-                    var continuationClose=close
-                    var continuationOutcome=0
-                    for(extraStep in 1..horizonBars){
-                        if(Thread.currentThread().isInterrupted)throw InterruptedException("Extended horizon diagnostic cancelled")
-                        val sampleIndex=random.nextInt(if(useGarch)residuals.size else history.size)
-                        val move=if(useGarch){
-                            val innovation=sqrt(garch.variance*regimeScale*regimeScale)*residuals[sampleIndex]
-                            exp((mean*regimeScale+innovation).coerceIn(-0.35,0.35))
-                        }else exp((history[sampleIndex].logReturn*regimeScale).coerceIn(-0.35,0.35))
-                        val next=(continuationClose*move).coerceAtLeast(0.01)
-                        val range=history[sampleIndex]
-                        val hi=max(next,continuationClose*(1.0+range.upExcursion*regimeScale))
-                        val lo=min(next,(continuationClose*(1.0-range.downExcursion*regimeScale)).coerceAtLeast(0.01))
-                        val hitStop=if(bullish)lo<=stopPrice else hi>=stopPrice
-                        val hitTarget=if(bullish)hi>=targetPrice else lo<=targetPrice
-                        if(hitStop||hitTarget){continuationOutcome=if(hitStop)-1 else 1;break}
-                        continuationClose=next
-                    }
-                    when(continuationOutcome){1->bucket.extendedTarget++;-1->bucket.extendedStop++;else->bucket.extendedUnresolved++}
-                }
-            }
-            completed++
-            if(completed%256==0) onProgress?.invoke(completed)
-        }
-        repeat(pathCountPerModel){evaluatePath(false,historical)}
-        repeat(pathCountPerModel){evaluatePath(true,garchBucket)}
-        fun model(bucket:Bucket):MonteCarloModelResult{
-            val total=bucket.terminal.size.toDouble()
-            val sorted=bucket.terminal.sorted()
-            fun q(p:Double):Double{
-                val x=(sorted.size-1)*p;val lo=x.toInt();val hi=(lo+1).coerceAtMost(sorted.lastIndex)
-                return sorted[lo]*(1-(x-lo))+sorted[hi]*(x-lo)
-            }
-            fun avgOrNull(values:List<Double>)=values.takeIf{it.isNotEmpty()}?.average()
-            fun qOrNull(values:List<Double>,p:Double)=percentile(values.sorted(),p)
-            val lowerTail=sorted.take(kotlin.math.ceil(sorted.size*0.05).toInt().coerceAtLeast(1))
-            val lowerTail1=sorted.take(kotlin.math.ceil(sorted.size*0.01).toInt().coerceAtLeast(1))
-            val targetP=bucket.target.toDouble()/total
-            val stopP=bucket.stop.toDouble()/total
-            fun ciHalf(p:Double)=1.96*sqrt((p*(1-p)/total)+(1.96*1.96/(4*total*total)))/(1+1.96*1.96/total)
-            return MonteCarloModelResult(
-                paths=sorted.size,targetFirst=bucket.target,stopFirst=bucket.stop,unresolved=bucket.unresolved,
-                targetProbabilityPct=bucket.target/total*100.0,stopProbabilityPct=bucket.stop/total*100.0,
-                unresolvedProbabilityPct=bucket.unresolved/total*100.0,expectedReturnPct=sorted.average(),
-                p1TerminalReturnPct=q(.01),p50TerminalReturnPct=q(.50),p99TerminalReturnPct=q(.99),
-                medianBarsToTarget=percentile(bucket.targetTimes.sorted(),.5),
-                medianBarsToStop=percentile(bucket.stopTimes.sorted(),.5),
-                p5TerminalReturnPct=q(.05),p95TerminalReturnPct=q(.95),
-                cvar5TerminalReturnPct=lowerTail.average(),
-                cvar1TerminalReturnPct=lowerTail1.average(),
-                targetConditionalReturnPct=avgOrNull(bucket.targetReturns),
-                stopConditionalReturnPct=avgOrNull(bucket.stopReturns),
-                unresolvedAverageReturnPct=avgOrNull(bucket.unresolvedReturns),
-                unresolvedMedianReturnPct=qOrNull(bucket.unresolvedReturns,.50),
-                unresolvedP5ReturnPct=qOrNull(bucket.unresolvedReturns,.05),
-                unresolvedP95ReturnPct=qOrNull(bucket.unresolvedReturns,.95),
-                unresolvedProfitablePct=avgOrNull(bucket.unresolvedReturns.map{if(it>0.0)100.0 else 0.0}),
-                probabilityStandardErrorPct=sqrt(targetP*(1.0-targetP)/total)*100.0,
-                targetProbabilityLower95Pct=((targetP-ciHalf(targetP)).coerceAtLeast(0.0))*100.0,
-                targetProbabilityUpper95Pct=((targetP+ciHalf(targetP)).coerceAtMost(1.0))*100.0,
-                stopProbabilityLower95Pct=((stopP-ciHalf(stopP)).coerceAtLeast(0.0))*100.0,
-                stopProbabilityUpper95Pct=((stopP+ciHalf(stopP)).coerceAtMost(1.0))*100.0,
-                extendedTargetFirst=bucket.extendedTarget,
-                extendedStopFirst=bucket.extendedStop,
-                extendedStillUnresolved=bucket.extendedUnresolved,
-                extendedHorizonBars=2*horizonBars
+
+        // All completed candles feed the live forecast, including the most recent ones.
+        val history = bars.zipWithNext().mapNotNull { (p, b) ->
+            if (p.close <= 0 || b.close <= 0 || b.open <= 0 || b.high < b.low) null
+            else Sample(
+                ln(b.close / p.close), ln(b.open / p.close),
+                (b.high / p.close - 1.0).coerceAtLeast(0.0),
+                (1.0 - b.low / p.close).coerceAtLeast(0.0)
             )
         }
-        val hm=model(historical)
-        val gm=model(garchBucket)
-        val total=hm.paths+gm.paths
-        val terminal=(historical.terminal+garchBucket.terminal).sorted()
-        fun combinedQ(p:Double):Double{
-            val x=(terminal.size-1)*p;val lo=x.toInt();val hi=(lo+1).coerceAtMost(terminal.lastIndex)
-            return terminal[lo]*(1-(x-lo))+terminal[hi]*(x-lo)
+        if (history.size < 100) return null
+        val returns = history.map { it.move }
+        val mean = returns.average()
+        val centered = returns.map { it - mean }
+        val variance = centered.map { it * it }.average()
+        if (!variance.isFinite() || variance <= 1e-12) return null
+        val garch = fitGarch11(centered) ?: return null
+
+        val multiplier = volatilityMultiplier.coerceIn(0.60, 1.60)
+        // up + down is roughly one true range, so it compares directly with ATR%.
+        val averageRange = history.map { it.up + it.down }.average().coerceAtLeast(0.0001)
+        val regime = (atr / bars.last().close / averageRange).coerceIn(0.60, 1.80)
+        // One-step-ahead GARCH variance from the latest candle.
+        val nextVariance = garch.omega + garch.alpha * centered.last() * centered.last() +
+            garch.beta * garch.variance
+        val blockEstimate = optimalBlockLength(centered).coerceIn(2.0, 20.0)
+        val block = blockEstimate.toInt().coerceAtLeast(2)
+        val costPct = 0.20
+        val direction = if (bullish) 1.0 else -1.0
+        var completed = 0
+
+        fun returnAt(price: Double) = (price / entryPrice - 1.0) * 100.0 * direction - costPct
+
+        fun simulate(useGarch: Boolean, random: Random): Bucket {
+            val bucket = Bucket()
+            repeat(pathCountPerModel) {
+                if (Thread.currentThread().isInterrupted) throw InterruptedException("Simulation cancelled")
+                var close = entryPrice
+                var h = nextVariance * multiplier * multiplier
+                var start = 0
+                var offset = block
+                var resolved = false
+                // Primary horizon, then the same process continues for the extended diagnostic.
+                for (step in 1..horizonBars * 2) {
+                    if (offset >= block) {
+                        start = random.nextInt(history.size - block + 1)
+                        offset = 0
+                    }
+                    val i = start + offset
+                    offset++
+                    val s = history[i]
+                    val scale: Double
+                    val move: Double
+                    if (useGarch) {
+                        scale = sqrt(h / variance).coerceIn(0.40, 2.50)
+                        val shock = sqrt(h) * garch.residuals[i]
+                        move = shock
+                        h = (garch.omega * multiplier * multiplier + garch.alpha * shock * shock +
+                            garch.beta * h).coerceAtLeast(1e-12)
+                    } else {
+                        scale = regime * multiplier
+                        move = (s.move - mean) * scale // no drift is projected forward
+                    }
+                    val open = close * exp((s.gap * scale).coerceIn(-0.15, 0.15))
+                    val next = close * exp(move.coerceIn(-0.35, 0.35))
+                    val high = max(max(open, next), close * (1.0 + (s.up * scale).coerceAtMost(0.30)))
+                    val low = min(min(open, next), close * (1.0 - (s.down * scale).coerceAtMost(0.30)))
+
+                    val gapStop = if (bullish) open <= stopPrice else open >= stopPrice
+                    val gapTarget = if (bullish) open >= targetPrice else open <= targetPrice
+                    val hitStop = gapStop || (!gapTarget && if (bullish) low <= stopPrice else high >= stopPrice)
+                    val hitTarget = !hitStop && (gapTarget || if (bullish) high >= targetPrice else low <= targetPrice)
+
+                    if (hitStop || hitTarget) {
+                        if (step <= horizonBars) {
+                            val fill = when {
+                                gapStop || gapTarget -> open
+                                hitStop -> stopPrice
+                                else -> targetPrice
+                            }
+                            val r = returnAt(fill)
+                            bucket.terminal += r
+                            if (hitStop) {
+                                bucket.stopReturns += r
+                                bucket.stopTimes += step.toDouble()
+                            } else {
+                                bucket.targetReturns += r
+                                bucket.targetTimes += step.toDouble()
+                            }
+                        } else if (hitStop) bucket.extStop++ else bucket.extTarget++
+                        resolved = true
+                        break
+                    }
+                    close = next
+                    if (step == horizonBars) {
+                        val r = returnAt(close)
+                        bucket.terminal += r
+                        bucket.openReturns += r
+                    }
+                }
+                if (!resolved) bucket.extOpen++
+                completed++
+                if (completed % 256 == 0) onProgress?.invoke(completed)
+            }
+            return bucket
         }
-        val targets=hm.targetFirst+gm.targetFirst
-        val stops=hm.stopFirst+gm.stopFirst
-        val unresolved=hm.unresolved+gm.unresolved
+
+        val historical = simulate(false, Random(seed.toLong() xor 0x4A17L))
+        val garchRun = simulate(true, Random(seed.toLong() xor 0x6C39L))
+
+        fun q(sorted: List<Double>, p: Double) = percentile(sorted, p) ?: 0.0
+
+        fun model(b: Bucket): MonteCarloModelResult {
+            val sorted = b.terminal.sorted()
+            val open = b.openReturns.sorted()
+            val total = sorted.size.toDouble()
+            val targetP = b.targetReturns.size / total
+            val stopP = b.stopReturns.size / total
+            // Wilson interval: centre and half width.
+            fun interval(p: Double): Pair<Double, Double> {
+                val z2 = 1.96 * 1.96
+                val centre = (p + z2 / (2 * total)) / (1 + z2 / total)
+                val half = 1.96 * sqrt(p * (1 - p) / total + z2 / (4 * total * total)) / (1 + z2 / total)
+                return (centre - half).coerceAtLeast(0.0) * 100.0 to (centre + half).coerceAtMost(1.0) * 100.0
+            }
+            fun tail(f: Double) = sorted.take(kotlin.math.ceil(total * f).toInt().coerceAtLeast(1)).average()
+            fun avg(v: List<Double>) = v.takeIf { it.isNotEmpty() }?.average()
+            val targetCi = interval(targetP)
+            val stopCi = interval(stopP)
+            return MonteCarloModelResult(
+                paths = sorted.size,
+                targetFirst = b.targetReturns.size,
+                stopFirst = b.stopReturns.size,
+                unresolved = open.size,
+                targetProbabilityPct = targetP * 100.0,
+                stopProbabilityPct = stopP * 100.0,
+                unresolvedProbabilityPct = open.size / total * 100.0,
+                expectedReturnPct = sorted.average(),
+                p1TerminalReturnPct = q(sorted, .01),
+                p50TerminalReturnPct = q(sorted, .50),
+                p99TerminalReturnPct = q(sorted, .99),
+                medianBarsToTarget = percentile(b.targetTimes.sorted(), .5),
+                medianBarsToStop = percentile(b.stopTimes.sorted(), .5),
+                p5TerminalReturnPct = q(sorted, .05),
+                p95TerminalReturnPct = q(sorted, .95),
+                cvar5TerminalReturnPct = tail(0.05),
+                cvar1TerminalReturnPct = tail(0.01),
+                targetConditionalReturnPct = avg(b.targetReturns),
+                stopConditionalReturnPct = avg(b.stopReturns),
+                unresolvedAverageReturnPct = avg(open),
+                unresolvedMedianReturnPct = percentile(open, .50),
+                unresolvedP5ReturnPct = percentile(open, .05),
+                unresolvedP95ReturnPct = percentile(open, .95),
+                unresolvedProfitablePct = avg(open.map { if (it > 0.0) 100.0 else 0.0 }),
+                probabilityStandardErrorPct = sqrt(targetP * (1 - targetP) / total) * 100.0,
+                targetProbabilityLower95Pct = targetCi.first,
+                targetProbabilityUpper95Pct = targetCi.second,
+                stopProbabilityLower95Pct = stopCi.first,
+                stopProbabilityUpper95Pct = stopCi.second,
+                extendedTargetFirst = b.extTarget,
+                extendedStopFirst = b.extStop,
+                extendedStillUnresolved = b.extOpen,
+                extendedHorizonBars = horizonBars * 2
+            )
+        }
+
+        val hm = model(historical)
+        val gm = model(garchRun)
+        val terminal = (historical.terminal + garchRun.terminal).sorted()
+        val total = terminal.size
+
+        // Chronological 70/30 split, used only as a diagnostic.
+        val split = (returns.size * 0.70).toInt()
+        val training = returns.take(split).sorted()
+        val holdout = returns.drop(split)
+        fun coverage(lo: Double, hi: Double) =
+            holdout.count { it >= q(training, lo) && it <= q(training, hi) } * 100.0 / holdout.size
+        val annual = sqrt(periodsPerYear / 252.0)
+        val trainingVol = annualizedVolatility(returns.take(split)) * annual
+        val holdoutVol = annualizedVolatility(holdout) * annual
+
         return MonteCarloResult(
-            totalPaths=total,historicalPaths=hm.paths,statisticalPaths=gm.paths,
-            targetFirst=targets,stopFirst=stops,unresolved=unresolved,
-            targetProbabilityPct=targets.toDouble()/total*100.0,
-            stopProbabilityPct=stops.toDouble()/total*100.0,
-            unresolvedProbabilityPct=unresolved.toDouble()/total*100.0,
-            medianBarsToTarget=percentile((historical.targetTimes+garchBucket.targetTimes).sorted(),.5),
-            medianBarsToStop=percentile((historical.stopTimes+garchBucket.stopTimes).sorted(),.5),
-            expectedReturnPct=terminal.average(),medianTerminalReturnPct=combinedQ(.50),
-            p1TerminalReturnPct=combinedQ(.01),p99TerminalReturnPct=combinedQ(.99),
-            targetPrice=targetPrice,stopPrice=stopPrice,
-            sufficientlySampled=bars.size>=250&&history.size>=200&&garch.converged,
-            garchOmega=garch.omega,garchAlpha=garch.alpha,garchBeta=garch.beta,
-            garchPersistence=garch.alpha+garch.beta,garchConverged=garch.converged,
-            averageBlockLength=averageBlockLength,historicalModel=hm,garchModel=gm,
-            calibrationTrainingBars=returns.size,
-            calibrationHoldoutBars=holdoutReturns.size,
-            trainingVolatilityPct=annualizedVolatility(returns),
-            holdoutVolatilityPct=annualizedVolatility(holdoutReturns),
-            holdoutVolatilityRatio=annualizedVolatility(holdoutReturns)/annualizedVolatility(returns).coerceAtLeast(1e-9),
-            holdoutWithinP5P95Pct=holdoutReturns.count{it in (percentile(returns.sorted(),.05)?:Double.NEGATIVE_INFINITY)..(percentile(returns.sorted(),.95)?:Double.POSITIVE_INFINITY)}.toDouble()/holdoutReturns.size*100.0,
-            holdoutWithinP1P99Pct=holdoutReturns.count{it in (percentile(returns.sorted(),.01)?:Double.NEGATIVE_INFINITY)..(percentile(returns.sorted(),.99)?:Double.POSITIVE_INFINITY)}.toDouble()/holdoutReturns.size*100.0,
-            trainingMedianReturnPct=percentile(returns.sorted(),.50)?:0.0,
-            holdoutMedianReturnPct=percentile(holdoutReturns.sorted(),.50)?:0.0,
-            holdoutPositiveReturnPct=holdoutReturns.count{it>0.0}.toDouble()/holdoutReturns.size*100.0
+            totalPaths = total,
+            historicalPaths = hm.paths,
+            statisticalPaths = gm.paths,
+            targetFirst = hm.targetFirst + gm.targetFirst,
+            stopFirst = hm.stopFirst + gm.stopFirst,
+            unresolved = hm.unresolved + gm.unresolved,
+            targetProbabilityPct = (hm.targetFirst + gm.targetFirst) * 100.0 / total,
+            stopProbabilityPct = (hm.stopFirst + gm.stopFirst) * 100.0 / total,
+            unresolvedProbabilityPct = (hm.unresolved + gm.unresolved) * 100.0 / total,
+            medianBarsToTarget = percentile((historical.targetTimes + garchRun.targetTimes).sorted(), .5),
+            medianBarsToStop = percentile((historical.stopTimes + garchRun.stopTimes).sorted(), .5),
+            expectedReturnPct = terminal.average(),
+            medianTerminalReturnPct = q(terminal, .50),
+            p1TerminalReturnPct = q(terminal, .01),
+            p99TerminalReturnPct = q(terminal, .99),
+            targetPrice = targetPrice,
+            stopPrice = stopPrice,
+            sufficientlySampled = history.size >= 250 && garch.converged,
+            garchOmega = garch.omega,
+            garchAlpha = garch.alpha,
+            garchBeta = garch.beta,
+            garchPersistence = garch.alpha + garch.beta,
+            garchConverged = garch.converged,
+            averageBlockLength = blockEstimate,
+            historicalModel = hm,
+            garchModel = gm,
+            calibrationTrainingBars = split,
+            calibrationHoldoutBars = holdout.size,
+            trainingVolatilityPct = trainingVol,
+            holdoutVolatilityPct = holdoutVol,
+            holdoutVolatilityRatio = holdoutVol / trainingVol.coerceAtLeast(1e-9),
+            holdoutWithinP5P95Pct = coverage(.05, .95),
+            holdoutWithinP1P99Pct = coverage(.01, .99),
+            trainingMedianReturnPct = q(training, .50),
+            holdoutMedianReturnPct = q(holdout.sorted(), .50),
+            holdoutPositiveReturnPct = holdout.count { it > 0.0 } * 100.0 / holdout.size
         )
     }
 
