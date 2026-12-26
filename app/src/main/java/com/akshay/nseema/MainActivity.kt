@@ -3034,11 +3034,21 @@ private fun homeStockSearch(){
     // convention used by the card; opposing structural boundary is invalidation.
     val simulationBullish=latestDetection?.let{PatternMeasuredMoveTargets.isBullishProjection(it)}?:bullish
     val simulationTrigger=latestDetection?.let{d->
-     d.neckline?.takeIf{it.isFinite()&&it>0.0}?:when(d.direction){
-      ChartPatternEngine.Direction.BULLISH->d.upperBoundary
-      ChartPatternEngine.Direction.BEARISH->d.lowerBoundary
-      ChartPatternEngine.Direction.NEUTRAL->if(simulationBullish)d.upperBoundary else d.lowerBoundary
+     val boundary=when(d.pattern){
+      ChartPatternEngine.PatternType.BEARISH_RESISTANCE_RETEST->d.upperBoundary
+      ChartPatternEngine.PatternType.BULLISH_SUPPORT_RETEST->d.lowerBoundary
+      ChartPatternEngine.PatternType.BULLISH_TRENDLINE_RETEST,
+      ChartPatternEngine.PatternType.BEARISH_TRENDLINE_RETEST->
+       d.neckline?.takeIf{it.isFinite()&&it>0.0}?:if(simulationBullish)d.upperBoundary else d.lowerBoundary
+      ChartPatternEngine.PatternType.RISING_WEDGE->d.lowerBoundary
+      ChartPatternEngine.PatternType.FALLING_WEDGE->d.upperBoundary
+      else->when(d.direction){
+       ChartPatternEngine.Direction.BULLISH->d.upperBoundary
+       ChartPatternEngine.Direction.BEARISH->d.lowerBoundary
+       ChartPatternEngine.Direction.NEUTRAL->if(simulationBullish)d.upperBoundary else d.lowerBoundary
+      }
      }
+     d.neckline?.takeIf{it.isFinite()&&it>0.0}?:boundary
     }
     val cardTarget=if(latestDetection!=null&&simulationTrigger!=null)
      PatternMeasuredMoveTargets.calculate(latestDetection,simulationPatternCandles,simulationTrigger)?:0.0 else 0.0
