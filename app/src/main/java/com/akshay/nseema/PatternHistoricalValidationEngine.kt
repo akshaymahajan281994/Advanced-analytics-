@@ -1,15 +1,18 @@
 package com.akshay.nseema
 
+import kotlin.math.abs
+import kotlin.math.max
+
 /**
- * Chronological, prefix-only validation of chart-pattern detections.
+ * Chronological, prefix-only validation of confirmed breakouts and breakdowns.
  *
- * The detector is invoked repeatedly with candles ending at the current bar.
- * Each (pattern, formation start, formation end) is recorded only once.
- * Outcomes are measured strictly after the detection bar. The chronological
- * holdout is never used to choose detector thresholds.
+ * Entry is the next candle open. Target and stop are the same ATR distance from
+ * entry, so the result can be compared with entering on any candle (baseline).
  */
 internal object PatternHistoricalValidationEngine {
     enum class Outcome { FAVOURABLE_FIRST, ADVERSE_FIRST, SAME_BAR, UNRESOLVED }
+
+    private const val ATR_MULTIPLE = 1.5
 
     data class Event(
         val pattern: ChartPatternEngine.PatternType,
@@ -39,7 +42,9 @@ internal object PatternHistoricalValidationEngine {
         val holdout: Metrics,
         val trainingByPattern: Map<ChartPatternEngine.PatternType, Metrics>,
         val holdoutByPattern: Map<ChartPatternEngine.PatternType, Metrics>,
-        val holdoutSufficient: Boolean
+        val holdoutSufficient: Boolean,
+        /** Same rule applied to every holdout candle, weighted by the signal direction mix. */
+        val baselineHoldoutPrecisionPct: Double? = null
     )
 
     fun replay(
@@ -53,7 +58,11 @@ internal object PatternHistoricalValidationEngine {
         detectorWindowBars: Int = 300,
         onProgress: ((processedBars: Int, totalBars: Int) -> Unit)? = null,
         detector: (List<ChartPatternEngine.Candle>) -> List<ChartPatternEngine.Detection> =
-            { prefix -> ChartPatternEngine.detect(prefix, pivotSideBars, timeframe) }
+            { prefix ->
+                ChartPatternEngine.detect(
+                    prefix, pivotSideBars, timeframe, includeAwayFromTrigger = true
+                )
+            }
     ): Report {
         require(horizonBars > 0) { "Horizon must be positive" }
         require(trainingFraction in 0.10..0.90) { "Training fraction must be between 0.10 and 0.90" }
@@ -65,36 +74,35 @@ internal object PatternHistoricalValidationEngine {
         val eligibleBars = (candles.size - warmupBars).coerceAtLeast(0)
         val split = (warmupBars + eligibleBars * trainingFraction).toInt().coerceIn(1, candles.size)
         val seen = mutableSetOf<Triple<ChartPatternEngine.PatternType, Int, Int>>()
-        val allEvents = mutableListOf<Event>()
-
-        // The detector only needs its bounded structural lookback. Replaying
-        // the entire prefix on every bar made long histories quadratic in work
-        // and repeatedly allocated large temporary lists. Keep absolute indices
-        // when recording events, while passing a rolling window to the detector.
+        val events = mutableListOf<Event>()
         val firstSignal = maxOf(29, warmupBars)
         val lastSignal = candles.lastIndex - horizonBars
         val totalBars = (lastSignal - firstSignal + 1).coerceAtLeast(0)
+
         for (signalIndex in firstSignal..lastSignal) {
             if (Thread.currentThread().isInterrupted) throw InterruptedException("Pattern validation cancelled")
             val windowStart = (signalIndex + 1 - detectorWindowBars).coerceAtLeast(0)
             val prefix = candles.subList(windowStart, signalIndex + 1)
-            val detections = detector(prefix)
-            for (detection in detections) {
+            for (detection in detector(prefix)) {
                 if (detection.detectedTimestamp != candles[signalIndex].timestamp) continue
                 if (detection.startIndex !in 0..prefix.lastIndex ||
                     detection.endIndex !in detection.startIndex..prefix.lastIndex) continue
-                val absoluteStart = windowStart + detection.startIndex
-                val absoluteEnd = windowStart + detection.endIndex
-                val key = Triple(detection.pattern, absoluteStart, absoluteEnd)
-                if (!seen.add(key)) continue
-                val (outcome, barsToResolution) = resolve(
-                    candles, signalIndex, horizonBars, detection.direction,
-                    detection.upperBoundary, detection.lowerBoundary
+                // Only confirmed events are signals; the status gives the direction.
+                val direction = when (detection.status) {
+                    ChartPatternEngine.Status.BREAKOUT -> ChartPatternEngine.Direction.BULLISH
+                    ChartPatternEngine.Status.BREAKDOWN -> ChartPatternEngine.Direction.BEARISH
+                    else -> continue
+                }
+                val start = windowStart + detection.startIndex
+                val end = windowStart + detection.endIndex
+                if (!seen.add(Triple(detection.pattern, start, end))) continue
+                val (outcome, bars) = resolve(
+                    candles, signalIndex, horizonBars,
+                    direction == ChartPatternEngine.Direction.BULLISH
                 )
-                allEvents += Event(
-                    detection.pattern, detection.direction, signalIndex,
-                    candles[signalIndex].timestamp, absoluteStart,
-                    absoluteEnd, outcome, barsToResolution
+                events += Event(
+                    detection.pattern, direction, signalIndex,
+                    candles[signalIndex].timestamp, start, end, outcome, bars
                 )
             }
             val processed = signalIndex - firstSignal + 1
@@ -104,18 +112,18 @@ internal object PatternHistoricalValidationEngine {
             }
         }
 
-        // Training events must finish their entire evaluation horizon before
-        // the holdout begins. Holdout events are evaluated only inside holdout.
-        val trainingEvents = allEvents.filter { it.signalIndex + horizonBars < split }
-        val holdoutEvents = allEvents.filter { it.signalIndex >= split }
+        val training = events.filter { it.signalIndex + horizonBars < split }
+        val holdout = events.filter { it.signalIndex >= split }
         return Report(
             detectorVersion = ChartPatternEngine.DETECTOR_VERSION,
             splitIndex = split,
-            training = metrics(trainingEvents),
-            holdout = metrics(holdoutEvents),
-            trainingByPattern = groupedMetrics(trainingEvents),
-            holdoutByPattern = groupedMetrics(holdoutEvents),
-            holdoutSufficient = holdoutEvents.size >= minimumHoldoutEvents
+            training = metrics(training),
+            holdout = metrics(holdout),
+            trainingByPattern = training.groupBy { it.pattern }.mapValues { metrics(it.value) },
+            holdoutByPattern = holdout.groupBy { it.pattern }.mapValues { metrics(it.value) },
+            holdoutSufficient = holdout.size >= minimumHoldoutEvents,
+            baselineHoldoutPrecisionPct =
+                baseline(candles, maxOf(split, firstSignal), lastSignal, horizonBars, holdout)
         )
     }
 
@@ -123,52 +131,78 @@ internal object PatternHistoricalValidationEngine {
         candles: List<ChartPatternEngine.Candle>,
         signalIndex: Int,
         horizon: Int,
-        direction: ChartPatternEngine.Direction,
-        upper: Double,
-        lower: Double
+        bullish: Boolean
     ): Pair<Outcome, Int?> {
-        if (!upper.isFinite() || !lower.isFinite() || upper <= lower) {
-            return Outcome.UNRESOLVED to null
-        }
+        val from = (signalIndex - 13).coerceAtLeast(1)
+        if (signalIndex < from) return Outcome.UNRESOLVED to null
+        val atr = (from..signalIndex).map { i ->
+            val bar = candles[i]
+            val previous = candles[i - 1].close
+            max(bar.high - bar.low, max(abs(bar.high - previous), abs(bar.low - previous)))
+        }.average()
+        if (!atr.isFinite() || atr <= 0.0) return Outcome.UNRESOLVED to null
+
+        val entry = candles[signalIndex + 1].open
+        val upper = entry + ATR_MULTIPLE * atr
+        val lower = entry - ATR_MULTIPLE * atr
         val end = (signalIndex + horizon).coerceAtMost(candles.lastIndex)
         for (i in signalIndex + 1..end) {
             val bar = candles[i]
-            // OHLC touch ordering is unknowable within a candle. If both
-            // boundaries trade during the same bar, count it as ambiguous
-            // instead of using the close to manufacture a directional winner.
-            val up = bar.high > upper
-            val down = bar.low < lower
-            if (up || down) {
-                if (up && down) return Outcome.SAME_BAR to (i - signalIndex)
-                val favourable = when (direction) {
-                    ChartPatternEngine.Direction.BULLISH -> up
-                    ChartPatternEngine.Direction.BEARISH -> down
-                    ChartPatternEngine.Direction.NEUTRAL -> true
-                }
-                return (if (favourable) Outcome.FAVOURABLE_FIRST else Outcome.ADVERSE_FIRST) to
-                    (i - signalIndex)
-            }
+            // A gap through a level is decided at the open.
+            val gapUp = bar.open >= upper
+            val gapDown = bar.open <= lower
+            val up = gapUp || (!gapDown && bar.high >= upper)
+            val down = gapDown || (!gapUp && bar.low <= lower)
+            if (!up && !down) continue
+            val held = i - signalIndex
+            if (up && down) return Outcome.SAME_BAR to held
+            val favourable = if (bullish) up else down
+            return (if (favourable) Outcome.FAVOURABLE_FIRST else Outcome.ADVERSE_FIRST) to held
         }
         return Outcome.UNRESOLVED to null
     }
 
-    private fun groupedMetrics(events: List<Event>): Map<ChartPatternEngine.PatternType, Metrics> =
-        events.groupBy { it.pattern }.mapValues { (_, patternEvents) -> metrics(patternEvents) }
+    private fun baseline(
+        candles: List<ChartPatternEngine.Candle>,
+        from: Int,
+        to: Int,
+        horizon: Int,
+        events: List<Event>
+    ): Double? {
+        if (events.isEmpty() || from > to) return null
+        fun rate(bullish: Boolean): Double? {
+            var wins = 0
+            var resolved = 0
+            for (i in from..to) {
+                when (resolve(candles, i, horizon, bullish).first) {
+                    Outcome.FAVOURABLE_FIRST -> { wins++; resolved++ }
+                    Outcome.ADVERSE_FIRST, Outcome.SAME_BAR -> resolved++
+                    Outcome.UNRESOLVED -> Unit
+                }
+            }
+            return if (resolved > 0) wins * 100.0 / resolved else null
+        }
+        val bullishShare =
+            events.count { it.direction == ChartPatternEngine.Direction.BULLISH }.toDouble() / events.size
+        val long = rate(true) ?: return null
+        val short = rate(false) ?: return null
+        return long * bullishShare + short * (1 - bullishShare)
+    }
 
     private fun metrics(events: List<Event>): Metrics {
         val favourable = events.count { it.outcome == Outcome.FAVOURABLE_FIRST }
         val adverse = events.count { it.outcome == Outcome.ADVERSE_FIRST }
         val same = events.count { it.outcome == Outcome.SAME_BAR }
         val unresolved = events.count { it.outcome == Outcome.UNRESOLVED }
-        val resolvedDirectional = favourable + adverse
+        // Same-bar hits count against the signal, matching the stop-first rule.
+        val resolved = favourable + adverse + same
         return Metrics(
             detections = events.size,
             favourableFirst = favourable,
             adverseFirst = adverse,
             sameBar = same,
             unresolved = unresolved,
-            directionalPrecisionPct = if (resolvedDirectional > 0)
-                favourable.toDouble() / resolvedDirectional * 100.0 else null,
+            directionalPrecisionPct = if (resolved > 0) favourable * 100.0 / resolved else null,
             events = events
         )
     }
