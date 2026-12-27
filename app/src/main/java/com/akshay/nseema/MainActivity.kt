@@ -3959,7 +3959,7 @@ private fun homeStockSearch(){
     insightsStock=chosen;insightsFrames=emptyList();insightsQuoteUpdatedAt=0L;insightsStatus="Selected "+chosen.symbol
     input.setText(chosen.symbol,false);render("Stock Insights")
    }
-   input
+   return input
   }
   private fun stockInsightsPage(){
    heading("Stock Insights","Analyse one NSE stock across seven timeframes")
