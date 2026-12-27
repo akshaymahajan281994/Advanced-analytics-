@@ -3861,7 +3861,7 @@ private fun homeStockSearch(){
     setPadding(dp(12),dp(10),dp(12),dp(10))
     if(android.os.Build.VERSION.SDK_INT>=21){backgroundTintList=null}
    }
-   val list=ListView(this).apply{setBackgroundColor(panel());divider=android.content.res.ColorStateList.valueOf(paletteColors().divider);dividerHeight=dp(1)}
+   val list=ListView(this).apply{setBackgroundColor(panel());divider=GradientDrawable().apply{setColor(paletteColors().divider);setSize(1,dp(1))};dividerHeight=dp(1)}
    val adapter=object:ArrayAdapter<String>(this,android.R.layout.simple_list_item_1,all.map{it.symbol}.take(100)){
     override fun getView(position:Int,convertView:View?,parent:android.view.ViewGroup):View{
      val row=super.getView(position,convertView,parent) as TextView
