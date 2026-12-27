@@ -99,6 +99,7 @@ class MainActivity:Activity(){
  private var patternUniverse="NIFTY50"
  private var trendBiasUniverse="NIFTY50"
  private var patternSignalFilter="All signals"
+ private var insightsUniverse=prefs.getString("insights_universe", "NIFTY50")?:"NIFTY50"
  private var insightsStock:Stock?=null
  private var insightsFrames:List<StockInsightsFrame> = emptyList()
  private var insightsLoading=false
@@ -3844,13 +3845,45 @@ private fun homeStockSearch(){
   }
  }
      private val stockInsightsTimeframes=listOf("30 Min","1 Hour","2 Hour","4 Hour","Daily","Weekly","Monthly")
-  private fun stockInsightsUniverse():List<Stock>{
+  private fun stockInsightsUniverse(universe:String=insightsUniverse):List<Stock>{
    val map=linkedMapOf<String,Stock>()
-   prefs.all.keys.filter{it.startsWith("universe_instruments_")}.forEach{key->runCatching{val a=org.json.JSONArray(prefs.getString(key,"[]")?:"[]");for(i in 0 until a.length()){val o=a.optJSONObject(i)?:continue;val symbol=o.optString("symbol");val ik=o.optString("instrument_key");if(symbol.isNotBlank()&&ik.isNotBlank()&&!symbol.contains("ETF",true)&&!symbol.endsWith("BEES",true))map.putIfAbsent(symbol.uppercase(Locale.US),Stock(symbol,0.0,0.0,0.0,0.0,"Mixed",instrumentKey=ik))}}}
+   val raw=prefs.getString("universe_instruments_"+universe,null)
+   if(!raw.isNullOrBlank())runCatching{
+    val a=org.json.JSONArray(raw)
+    for(i in 0 until a.length()){
+     val o=a.optJSONObject(i)?:continue
+     val symbol=o.optString("symbol").trim();val ik=o.optString("instrument_key").trim()
+     if(symbol.isNotBlank()&&ik.isNotBlank()&&!symbol.contains("ETF",true)&&!symbol.endsWith("BEES",true))
+      map.putIfAbsent(symbol.uppercase(Locale.US),Stock(symbol,0.0,0.0,0.0,0.0,"Mixed",instrumentKey=ik))
+    }
+   }
+   // If a selected index has not been downloaded yet, show the already cached
+   // NSE universe as a fallback and explain the missing index list in the picker.
+   if(map.isEmpty())prefs.all.keys.filter{it.startsWith("universe_instruments_")}.forEach{key->
+    runCatching{val a=org.json.JSONArray(prefs.getString(key,"[]")?:"[]");for(i in 0 until a.length()){
+     val o=a.optJSONObject(i)?:continue;val symbol=o.optString("symbol").trim();val ik=o.optString("instrument_key").trim()
+     if(symbol.isNotBlank()&&ik.isNotBlank()&&!symbol.contains("ETF",true)&&!symbol.endsWith("BEES",true))
+      map.putIfAbsent(symbol.uppercase(Locale.US),Stock(symbol,0.0,0.0,0.0,0.0,"Mixed",instrumentKey=ik))
+    }}
+   }
    return map.values.sortedBy{it.symbol}
   }
+  private fun chooseInsightsUniverse(){
+   val options=patternUniverses
+   val labels=options.map{it.first}.toTypedArray()
+   val selected=options.indexOfFirst{it.second==insightsUniverse}.coerceAtLeast(0)
+   themedDialog().setTitle("Choose NSE index / stock universe")
+    .setSingleChoiceItems(labels,selected){dialog,which->
+     val code=options[which].second
+     insightsUniverse=code;prefs.edit().putString("insights_universe",code).apply()
+     insightsStock=null;insightsFrames=emptyList()
+     val count=runCatching{org.json.JSONArray(prefs.getString("universe_instruments_"+code,"[]")?:"[]").length()}.getOrDefault(0)
+     insightsStatus=if(count>0)options[which].first+" selected · "+count+" instruments available." else options[which].first+" selected · instrument list not loaded yet. Showing cached NSE stocks."
+     dialog.dismiss();render("Stock Insights")
+    }.setNegativeButton("Cancel",null).show()
+  }
   private fun chooseInsightsStock(){
-   val all=stockInsightsUniverse()
+   val all=stockInsightsUniverse(insightsUniverse)
    if(all.isEmpty()){toast("NSE instrument list unavailable. Load an NSE universe first.");return}
    val stockBySymbol=all.associateBy{it.symbol}
    val box=LinearLayout(this).apply{orientation=1;setPadding(dp(14),dp(8),dp(14),dp(4))}
@@ -3890,6 +3923,10 @@ private fun homeStockSearch(){
   }
   private fun stockInsightsPage(){
    heading("Stock Insights","Analyse one NSE stock across seven timeframes")
+   val universeBar=LinearLayout(this).apply{orientation=0;gravity=Gravity.CENTER_VERTICAL;setPadding(dp(11),dp(7),dp(9),dp(7));background=glassPanel(panel(),12)}
+   universeBar.addView(txt("INDEX / UNIVERSE",9f,muted(),true),LinearLayout.LayoutParams(0,-2,1f))
+   universeBar.addView(btn(universeLabelFor(insightsUniverse),false){chooseInsightsUniverse()})
+   content.addView(universeBar,LinearLayout.LayoutParams(-1,-2).apply{bottomMargin=dp(8)})
    val stock=insightsStock
    val bar=LinearLayout(this).apply{orientation=0;gravity=Gravity.CENTER_VERTICAL;setPadding(dp(12),dp(11),dp(9),dp(11));background=glassPanel(panel(),13)}
    bar.addView(txt(stock?.symbol?:"Select an NSE stock",15f,ink(),true),LinearLayout.LayoutParams(0,-2,1f))
