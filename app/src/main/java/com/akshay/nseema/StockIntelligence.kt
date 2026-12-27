@@ -50,6 +50,8 @@ internal object StockIntelligence {
         relativeVolume: Double?, bullish: Boolean
     ): Score {
         val validEma = listOf(ema20, ema50, ema200).all { it != null && it.isFinite() && it > 0.0 }
+        // EMA structure is foundational; volume alone cannot create an EMA score.
+        if (!validEma) return Score(0, 0, 0, emptyMap())
         val weighted = mutableListOf<Triple<String, Int, Double>>()
         if (validEma) {
             val e20 = ema20!!; val e50 = ema50!!; val e200 = ema200!!
@@ -68,13 +70,11 @@ internal object StockIntelligence {
                 else -> 50.0
             })
         }
-        if (breakoutConfirmed || breakdownConfirmed) {
-            weighted += Triple("Confirmed setup", 10, when {
-                bullish && breakoutConfirmed -> 100.0
-                !bullish && breakdownConfirmed -> 100.0
-                else -> 0.0
-            })
-        }
+        weighted += Triple("Confirmed setup", 10, when {
+            bullish && breakoutConfirmed -> 100.0
+            !bullish && breakdownConfirmed -> 100.0
+            else -> 0.0
+        })
         relativeVolume?.takeIf { it.isFinite() && it > 0.0 }?.let {
             weighted += Triple("Relative volume", 10, (it / 2.0 * 100.0).coerceIn(0.0, 100.0))
         }
@@ -128,10 +128,12 @@ internal object StockIntelligence {
     }
 
     data class HorizonFrame(val label:String,val signal:String,val candles:Int,val close:Double?,val ema20:Double?,val ema50:Double?,val ema200:Double?,val adx:Double?,val relativeVolume:Double?,val breakoutConfirmed:Boolean,val breakdownConfirmed:Boolean)
-    data class HorizonResult(val horizon:Horizon,val eligible:Boolean,val direction:String,val qualityScore:Int,val coveragePct:Int,val primary:HorizonFrame,val confirmation:HorizonFrame,val reasons:List<String>)
+    data class HorizonResult(val horizon:Horizon,val eligible:Boolean,val direction:String,val qualityScore:Int,val coveragePct:Int,val primary:HorizonFrame,val confirmation:HorizonFrame,val reasons:List<String>,val warnings:List<String> = emptyList())
     private fun valid(v:Double?)=v!=null&&v.isFinite()&&v>0.0
-    private fun frameReady(f:HorizonFrame,minCandles:Int,needEma50:Boolean=true,needEma200:Boolean=false):Boolean=
-        f.candles>=minCandles&&valid(f.close)&&valid(f.ema20)&&(!needEma50||valid(f.ema50))&&(!needEma200||valid(f.ema200))
+    private fun frameReady(f:HorizonFrame,minCandles:Int,needEma50:Boolean=true,needEma200:Boolean=false):Boolean {
+        val requiredCandles = if (needEma200) max(minCandles, 250) else minCandles
+        return f.candles>=requiredCandles&&valid(f.close)&&valid(f.ema20)&&(!needEma50||valid(f.ema50))&&(!needEma200||valid(f.ema200))
+    }
     private fun frameDirection(f:HorizonFrame,needEma50:Boolean=true,needEma200:Boolean=false):String{
         val close=f.close?:return "MIXED"
         val e20=f.ema20?:return "MIXED"
@@ -140,8 +142,10 @@ internal object StockIntelligence {
         if(needEma50&& !valid(e50))return "MIXED"
         val e200=f.ema200
         if(needEma200&& !valid(e200))return "MIXED"
-        val bullish=close>e20&&(!needEma50||e20>e50!!)&&(!needEma200||e50!!>e200!!)
-        val bearish=close<e20&&(!needEma50||e20<e50!!)&&(!needEma200||e50!!<e200!!)
+        val middle = if (needEma50 || needEma200) e50?.takeIf { valid(it) } ?: return "MIXED" else null
+        val slow = if (needEma200) e200?.takeIf { valid(it) } ?: return "MIXED" else null
+        val bullish=close>e20&&(!needEma50||e20>middle!!)&&(!needEma200||middle!!>slow!!)
+        val bearish=close<e20&&(!needEma50||e20<middle!!)&&(!needEma200||middle!!<slow!!)
         return when{bullish->"BULLISH";bearish->"BEARISH";else->"MIXED"}
     }
     private fun evaluateHorizon(
@@ -171,12 +175,14 @@ internal object StockIntelligence {
         if(pReady&&direction!="MIXED")parts+=30 to 100.0
         if(adx!=null)parts+=20 to ((adx/40.0)*100.0).coerceIn(0.0,100.0)
         if(rv!=null&&volumeMinimum!=null)parts+=15 to ((rv/2.5)*100.0).coerceIn(0.0,100.0)
-        if(primary.breakoutConfirmed||primary.breakdownConfirmed)parts+=25 to if(setup)100.0 else 0.0
+        if(direction!="MIXED")parts+=25 to if(setup)100.0 else 0.0
         if(cReady&&direction!="MIXED"&&confirmDirection!="MIXED")parts+=10 to if(direction==confirmDirection)100.0 else 0.0
         val weight=parts.sumOf{it.first}
+        val applicableWeight = 30 + 20 + (if (volumeMinimum != null) 15 else 0) + (if (direction != "MIXED") 25 else 0) + 10
+        val coverage = if (applicableWeight == 0) 0 else (weight * 100 / applicableWeight).coerceIn(0,100)
         val quality=if(weight==0)0 else (parts.sumOf{it.first*it.second}/weight).toInt()
         if(quality<qualityMinimum)reasons+="Quality score below $qualityMinimum"
-        return HorizonResult(horizon,pReady&&cReady&&reasons.isEmpty(),direction,quality,weight,primary,confirmation,reasons)
+        return HorizonResult(horizon,pReady&&cReady&&reasons.isEmpty(),direction,quality,coverage,primary,confirmation,reasons)
     }
     fun assessIntraday(thirtyMin:HorizonFrame,oneHour:HorizonFrame,twoHour:HorizonFrame,fourHour:HorizonFrame):HorizonResult{
         // 30m is the entry/setup timeframe; 1h is the required direction confirmation.
@@ -187,8 +193,8 @@ internal object StockIntelligence {
             .any{frameDirection(it,true,false)!="MIXED"&&frameDirection(it,true,false)!=result.direction}
         return if(conflict&&result.direction!="MIXED"){
             val adjusted=(result.qualityScore-10).coerceAtLeast(0)
-            val notes=result.reasons+"2h/4h context conflicts with the 30m direction (quality reduced by 10)"
-            result.copy(eligible=result.eligible&&adjusted>=65,qualityScore=adjusted,reasons=notes)
+            val warning="2h/4h context conflicts with the 30m direction (quality reduced by 10)"
+            result.copy(eligible=result.eligible&&adjusted>=65,qualityScore=adjusted,warnings=result.warnings+warning)
         }else result
     }
     fun assessSwing(daily:HorizonFrame,weekly:HorizonFrame)=evaluateHorizon(
