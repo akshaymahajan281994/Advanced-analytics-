@@ -3945,6 +3945,27 @@ private fun homeStockSearch(){
    verdictCard.addView(txt(verdict.action+" · "+verdict.title,17f,verdictColor,true).apply{setPadding(0,dp(4),0,dp(5))})
    verdictCard.addView(txt(verdict.explanation,10f,ink()))
    verdictCard.addView(txt(verdict.entryPlan,10f,ink()).apply{setPadding(0,dp(9),0,dp(2))})
+   val entryDirection=if(verdict.action=="BUY")"Bullish" else if(verdict.action=="SELL")"Bearish" else ""
+   val entryCandidate=if(entryDirection.isNotBlank())insightsFrames.filter{it.timeframe=="1 Hour"||it.timeframe=="4 Hour"}.flatMap{frame->
+    frame.setups.filter{it.direction==entryDirection&&it.status!="Negated"&&it.neckline>0.0&&it.atr>0.0&&it.invalidationLevel>0.0&&it.target>0.0}
+   }.maxByOrNull{it.qualityScore} else null
+   if(entryCandidate!=null){
+    val mid=entryCandidate.neckline
+    val halfZone=entryCandidate.atr*0.20
+    val zoneLow=mid-halfZone;val zoneHigh=mid+halfZone
+    val stop=entryCandidate.invalidationLevel;val target=entryCandidate.target
+    val risk=if(entryDirection=="Bullish")mid-stop else stop-mid
+    val reward=if(entryDirection=="Bullish")target-mid else mid-target
+    if(zoneLow>0&&risk>0&&reward>0&&target>0){
+     val rr=reward/risk
+     verdictCard.addView(txt("INDICATIVE ENTRY ZONE · "+entryCandidate.pattern,9f,muted(),true).apply{setPadding(0,dp(10),0,dp(3))})
+     verdictCard.addView(txt(money(zoneLow)+" – "+money(zoneHigh),15f,verdictColor,true))
+     verdictCard.addView(txt("Trigger: wait for completed "+(if(entryCandidate.status.startsWith("Ready"))"1H / 4H confirmation" else "1H / 4H candle confirmation")+" · Stop: "+money(stop)+" · Indicative target: "+money(target)+" · R:R "+String.format(Locale.US,"%.2f",rr)+"R",9f,ink()))
+     verdictCard.addView(txt("Estimated from the selected pattern boundary and ATR; not a live order price. Skip if price has moved away from this zone or the setup is invalidated.",8f,muted()).apply{setPadding(0,dp(3),0,0)})
+    }else verdictCard.addView(txt("INDICATIVE ENTRY: No reliable price zone from the current 1H / 4H patterns. Wait for confirmation.",9f,muted()).apply{setPadding(0,dp(9),0,0)})
+   }else if(entryDirection.isNotBlank()){
+    verdictCard.addView(txt("INDICATIVE ENTRY: No reliable 1H / 4H pattern level is available. Wait for confirmation; no price will be guessed.",9f,muted()).apply{setPadding(0,dp(9),0,0)})
+   }
    verdictCard.addView(txt("Higher-timeframe bias: "+String.format(Locale.US,"%+.2f",verdict.higherScore)+" · Entry-timeframe momentum: "+String.format(Locale.US,"%+.2f",verdict.lowerScore),9f,muted()).apply{setPadding(0,dp(7),0,dp(2))})
    verdictCard.addView(txt("Pattern observations · Bullish "+bull+" · Bearish "+bear+" · "+insightsFrames.count{it.error==null}+"/7 timeframes analysed",9f,muted()))
    content.addView(verdictCard,LinearLayout.LayoutParams(-1,-2).apply{topMargin=dp(8);bottomMargin=dp(12)})
