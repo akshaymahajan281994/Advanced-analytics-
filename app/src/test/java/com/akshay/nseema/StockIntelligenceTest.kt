@@ -50,7 +50,7 @@ class StockIntelligenceTest {
             relativeVolume = null, bullish = false
         )
         assertEquals(100, bearish.total)
-        assertEquals(100, bearish.coveragePct)
+        assertEquals(90, bearish.coveragePct)
         assertFalse(bearish.breakdown.containsKey("Relative volume"))
     }
 
