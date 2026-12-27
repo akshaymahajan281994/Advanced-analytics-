@@ -31,7 +31,6 @@ import java.io.IOException
 import kotlin.concurrent.thread
 
 data class Candle(val date:String,val close:Double)
-data class StockInsightsFrame(val timeframe:String,val close:Double,val trend:String,val setups:List<PatternTradeSetup>,val error:String?=null)
 data class Stock(val symbol:String,val close:Double,val e20:Double,val e50:Double,val e200:Double,val signal:String,val golden:Boolean=false,val death:Boolean=false,val volume:Double=0.0,val averageVolume20:Double=0.0,val relativeVolume:Double=0.0,val candleCount:Int=0,val ema20Available:Boolean=true,val ema50Available:Boolean=true,val ema200Available:Boolean=true,val open:Double=0.0,val high:Double=0.0,val low:Double=0.0,val resistance20:Double=0.0,val breakout:Boolean=false,val breakoutConfirmed:Boolean=false,val instrumentKey:String="",val ltp:Double=0.0,val changePct:Double=0.0,val breakdownConfirmed:Boolean=false)
 
 private class AmbientGlowDrawable(
@@ -2263,6 +2262,7 @@ private fun homeStockSearch(){
   return (candles.lastIndex-signalIndex).coerceAtLeast(0)
  }
  private data class PatternTradeSetup(val symbol:String,val pattern:String,val direction:String,val status:String,val entry:Double?,val stop:Double,val target:Double,val upsidePct:Double?,val riskReward:Double?,val note:String,val qualityScore:Int=0,val neckline:Double=0.0,val ltp:Double?=null,val atr:Double=0.0,val invalidationLevel:Double=0.0,val candleConfirmedStatus:String?=null,val tentativeTarget:Double=0.0,val confirmationVolume:Double=0.0,val confirmationAverageVolume20:Double=0.0,val confirmationRelativeVolume:Double=0.0,val targetLifecycleStatus:String="TENTATIVE",val savedGeometry:String="",val signalTimestamp:Long=0L,val stateTimestamp:Long=signalTimestamp,val signalAgeCandles:Int=-1,val confirmationTimestamp:Long=0L)
+ private data class StockInsightsFrame(val timeframe:String,val close:Double,val trend:String,val setups:List<PatternTradeSetup>,val error:String?=null)
  private data class AtrSwingPoint(val index:Int,val price:Double,val isHigh:Boolean,val atr:Double)
  private fun atrBasedPatternSwings(rows:List<org.json.JSONArray>,lookback:Int=80):List<AtrSwingPoint>{
   data class Bar(val high:Double,val low:Double,val close:Double)
