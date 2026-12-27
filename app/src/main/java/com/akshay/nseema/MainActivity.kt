@@ -3924,7 +3924,7 @@ private fun homeStockSearch(){
    frame.post{val width=(frame.width*pct/100f).toInt();fill.layoutParams=FrameLayout.LayoutParams(width,dp(6))}
    coverageCard.addView(frame,LinearLayout.LayoutParams(-1,dp(6)).apply{topMargin=dp(9);bottomMargin=dp(8)})
    val status=prefs.getString("scan_status_"+insightsUniverse+"_days","")?:""
-   val busy=status.contains("queued",true)||status.contains("loading",true)||status.contains("preparing",true)||status.contains("scanning",true)||status.contains("batch",true)
+   val busy=!available&&(status.contains("queued",true)||status.contains("loading",true)||status.contains("preparing",true)||status.startsWith("Starting",true))
    coverageCard.addView(btn(if(busy)"Loading stocks…" else if(available)"Refresh stock list" else "Load stocks",true){
     if(!busy){
      if(TokenVault.read(this).isNullOrBlank()){toast("Connect Upstox first to load NSE stocks.");render("Settings")}
@@ -3989,10 +3989,17 @@ private fun homeStockSearch(){
     content.addView(stockInsightsSearchField(),LinearLayout.LayoutParams(-1,dp(52)).apply{bottomMargin=dp(8)})
     stockInsightsListView()
     val currentStatus=prefs.getString("scan_status_"+insightsUniverse+"_days","")?:""
-    val stillBusy=currentStatus.contains("queued",true)||currentStatus.contains("loading",true)||currentStatus.contains("preparing",true)||currentStatus.contains("scanning",true)||currentStatus.contains("batch",true)||currentStatus.startsWith("Starting",true)
+    val stillBusy=stockInsightsUniverse(insightsUniverse).isEmpty()&&(currentStatus.contains("queued",true)||currentStatus.contains("loading",true)||currentStatus.contains("preparing",true)||currentStatus.startsWith("Starting",true))
     insightsRefreshTask?.let{content.removeCallbacks(it)}
     insightsRefreshTask=null
-    if(stillBusy){val task=Runnable{insightsRefreshTask=null;if(page=="Stock Insights"&&insightsStock==null)render("Stock Insights")};insightsRefreshTask=task;content.postDelayed(task,1800L)}
+    if(stillBusy){val task=Runnable{
+      insightsRefreshTask=null
+      if(page=="Stock Insights"&&insightsStock==null){
+       if(stockInsightsUniverse(insightsUniverse).isNotEmpty()){
+        if(content.findFocus() !is EditText)render("Stock Insights")
+       }else render("Stock Insights")
+      }
+     };insightsRefreshTask=task;content.postDelayed(task,1800L)}
     return
    }
    val selectedBar=LinearLayout(this).apply{orientation=0;gravity=Gravity.CENTER_VERTICAL;setPadding(dp(12),dp(11),dp(9),dp(11));background=glassPanel(panel(),13)}
