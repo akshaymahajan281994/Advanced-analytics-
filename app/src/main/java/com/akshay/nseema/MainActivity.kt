@@ -3982,6 +3982,59 @@ private fun homeStockSearch(){
    val quoteTime=if(insightsQuoteUpdatedAt>0L)java.time.Instant.ofEpochMilli(insightsQuoteUpdatedAt).atZone(java.time.ZoneId.of("Asia/Kolkata")).format(java.time.format.DateTimeFormatter.ofPattern("dd MMM, HH:mm:ss")) else "not refreshed yet"
    content.addView(txt(if(stock.ltp>0.0)"Live LTP "+money(stock.ltp)+" · quote "+quoteTime else "Latest completed close "+money(stock.close)+" · quote "+quoteTime,9f,muted()).apply{setPadding(0,dp(2),0,dp(6))})
    if(insightsFrames.isEmpty())return
+   val bull=insightsFrames.sumOf{it.setups.count{s->s.direction=="Bullish"&&s.status!="Negated"}}
+   val bear=insightsFrames.sumOf{it.setups.count{s->s.direction=="Bearish"&&s.status!="Negated"}}
+   val verdict=stockInsightsVerdict(insightsFrames)
+   val verdictColor=when(verdict.bias){"BULLISH"->positive();"BEARISH"->negative();else->accent}
+   val verdictCard=LinearLayout(this).apply{orientation=1;setPadding(dp(13),dp(12),dp(13),dp(12));background=glassPanel(panel(),14)}
+   verdictCard.addView(txt("OVERALL MARKET BIAS",9f,muted(),true))
+   verdictCard.addView(txt(verdict.title,17f,verdictColor,true).apply{setPadding(0,dp(4),0,dp(5))})
+   verdictCard.addView(txt(verdict.explanation,10f,ink()))
+   verdictCard.addView(txt(verdict.entryPlan,10f,ink()).apply{setPadding(0,dp(9),0,dp(2))})
+   val entryDirection=if(verdict.bias=="BULLISH")"Bullish" else if(verdict.bias=="BEARISH")"Bearish" else ""
+   val entryCandidate=if(entryDirection.isNotBlank())insightsFrames.filter{it.timeframe=="1 Hour"||it.timeframe=="4 Hour"}.flatMap{frame->
+    frame.setups.filter{it.direction==entryDirection&&it.status!="Negated"&&it.neckline>0.0&&it.atr>0.0&&it.invalidationLevel>0.0&&it.target>0.0}
+   }.maxByOrNull{it.qualityScore} else null
+   if(entryCandidate!=null){
+    val mid=entryCandidate.neckline
+    val halfZone=entryCandidate.atr*0.20
+    val zoneLow=mid-halfZone;val zoneHigh=mid+halfZone
+    val stop=entryCandidate.invalidationLevel;val target=entryCandidate.target
+    val risk=if(entryDirection=="Bullish")mid-stop else stop-mid
+    val reward=if(entryDirection=="Bullish")target-mid else mid-target
+    if(zoneLow>0&&risk>0&&reward>0&&target>0){
+     val rr=reward/risk
+     verdictCard.addView(txt("POTENTIAL ENTRY ZONE · "+entryCandidate.pattern,9f,muted(),true).apply{setPadding(0,dp(10),0,dp(3))})
+     verdictCard.addView(txt(money(zoneLow)+" – "+money(zoneHigh),15f,verdictColor,true))
+     verdictCard.addView(txt("Trigger: wait for completed "+(if(entryDirection=="Bullish")"bullish" else "bearish")+" 1H / 4H confirmation"+" · Stop: "+money(stop)+" · Indicative target: "+money(target)+" · R:R "+String.format(Locale.US,"%.2f",rr)+"R",9f,ink()))
+     verdictCard.addView(txt("Estimated from the selected pattern boundary and ATR; this is a watch zone, not an active signal or live order price. Wait for the confirmation stated above.",8f,muted()).apply{setPadding(0,dp(3),0,0)})
+    }else verdictCard.addView(txt("INDICATIVE ENTRY: No reliable price zone from the current 1H / 4H patterns. Wait for confirmation.",9f,muted()).apply{setPadding(0,dp(9),0,0)})
+   }else if(entryDirection.isNotBlank()){
+    verdictCard.addView(txt("INDICATIVE ENTRY: No reliable 1H / 4H pattern level is available. Wait for confirmation; no price will be guessed.",9f,muted()).apply{setPadding(0,dp(9),0,0)})
+   }
+   verdictCard.addView(txt("Higher-timeframe bias: "+String.format(Locale.US,"%+.2f",verdict.higherScore)+" · Entry-timeframe momentum: "+String.format(Locale.US,"%+.2f",verdict.lowerScore),9f,muted()).apply{setPadding(0,dp(7),0,dp(2))})
+   verdictCard.addView(txt("Pattern observations · Bullish "+bull+" · Bearish "+bear+" · "+insightsFrames.count{it.error==null}+"/7 timeframes analysed",9f,muted()))
+   content.addView(verdictCard,LinearLayout.LayoutParams(-1,-2).apply{topMargin=dp(8);bottomMargin=dp(12)})
+   heading("Patterns by timeframe","Tap a pattern to open its chart and simulations.")
+   insightsFrames.forEach{f->
+    val section=LinearLayout(this).apply{orientation=1;setPadding(dp(11),dp(9),dp(11),dp(9));background=glassPanel(panel(),12)}
+    section.addView(txt(f.timeframe+" · "+(f.error?:f.trend),12f,if(f.trend=="Bullish")positive() else if(f.trend=="Bearish")negative() else ink(),true))
+    if(f.error!=null)section.addView(txt(f.error,9f,negative()).apply{setPadding(0,dp(5),0,0)})
+    else{
+     val candleAsOf=if(f.asOfTimestamp>0L)java.time.Instant.ofEpochMilli(f.asOfTimestamp).atZone(java.time.ZoneId.of("Asia/Kolkata")).format(java.time.format.DateTimeFormatter.ofPattern("dd MMM yyyy, HH:mm")) else "date unavailable"
+      section.addView(txt("Completed-candle close "+money(f.close)+" · As of "+candleAsOf+" · "+f.setups.size+" patterns",9f,muted()).apply{setPadding(0,dp(4),0,dp(5))})
+     f.setups.forEach{p->
+      val item=LinearLayout(this).apply{orientation=0;gravity=Gravity.CENTER_VERTICAL;setPadding(dp(8),dp(7),dp(6),dp(7));background=shape(panel());isClickable=true;setOnClickListener{patternTimeframe=f.timeframe;openPatternChart(stock.symbol,p.pattern,p)}}
+      val col=LinearLayout(this).apply{orientation=1}
+      col.addView(txt(p.pattern,10f,ink(),true));col.addView(txt(p.direction+" · "+p.status+" · Quality "+p.qualityScore+"/100",9f,muted()))
+      if(p.target>0)col.addView(txt("Indicative target "+money(p.target)+" · Invalidation "+money(p.invalidationLevel),9f,accent))
+      item.addView(col,LinearLayout.LayoutParams(0,-2,1f));item.addView(txt("CHART ›",8f,accent,true));section.addView(item,LinearLayout.LayoutParams(-1,-2).apply{topMargin=dp(4)})
+     }
+     if(f.setups.isEmpty())section.addView(txt("No patterns detected in completed candles.",9f,muted()))
+    }
+    content.addView(section,LinearLayout.LayoutParams(-1,-2).apply{bottomMargin=dp(7)})
+   }
+  }
   private fun refreshStockInsightsQuote(){
   if(page!="Stock Insights"||insightsLoading)return
   val current=insightsStock?:return
