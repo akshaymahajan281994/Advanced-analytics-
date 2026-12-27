@@ -3850,14 +3850,42 @@ private fun homeStockSearch(){
    return map.values.sortedBy{it.symbol}
   }
   private fun chooseInsightsStock(){
-   val all=stockInsightsUniverse();if(all.isEmpty()){toast("NSE instrument list unavailable. Load an NSE universe first.");return}
+   val all=stockInsightsUniverse()
+   if(all.isEmpty()){toast("NSE instrument list unavailable. Load an NSE universe first.");return}
+   val stockBySymbol=all.associateBy{it.symbol}
    val box=LinearLayout(this).apply{orientation=1;setPadding(dp(14),dp(8),dp(14),dp(4))}
-   val input=EditText(this).apply{hint="Search stock symbol";isSingleLine=true;textSize=14f;setTextColor(ink());setHintTextColor(muted());background=shape(panel());setPadding(dp(12),dp(10),dp(12),dp(10))}
-   val list=ListView(this);val rows=all.take(100).toMutableList();val adapter=ArrayAdapter<String>(this,android.R.layout.simple_list_item_1,rows.map{it.symbol});list.adapter=adapter
-   input.addTextChangedListener(object:TextWatcher{override fun beforeTextChanged(s:CharSequence?,start:Int,count:Int,after:Int){};override fun onTextChanged(s:CharSequence?,start:Int,before:Int,count:Int){val q=s?.toString()?.trim().orEmpty();rows.clear();rows.addAll(if(q.isBlank())all.take(100) else all.filter{it.symbol.contains(q,true)}.take(100));adapter.clear();adapter.addAll(rows.map{it.symbol});adapter.notifyDataSetChanged()};override fun afterTextChanged(s:Editable?){} })
+   val input=EditText(this).apply{
+    hint="Search stock symbol";isSingleLine=true;textSize=14f
+    setTextColor(ink());setHintTextColor(muted())
+    background=GradientDrawable().apply{setColor(panel());cornerRadius=dp(13).toFloat();setStroke(dp(1),paletteColors().divider)}
+    setPadding(dp(12),dp(10),dp(12),dp(10))
+    if(android.os.Build.VERSION.SDK_INT>=21){backgroundTintList=null}
+   }
+   val list=ListView(this).apply{setBackgroundColor(panel());divider=ColorStateList.valueOf(paletteColors().divider);dividerHeight=dp(1)}
+   val adapter=object:ArrayAdapter<String>(this,android.R.layout.simple_list_item_1,all.map{it.symbol}.take(100)){
+    override fun getView(position:Int,convertView:View?,parent:android.view.ViewGroup):View{
+     val row=super.getView(position,convertView,parent) as TextView
+     row.setTextColor(ink());row.textSize=15f;row.setPadding(dp(14),dp(13),dp(10),dp(13));row.setBackgroundColor(panel())
+     return row
+    }
+   }
+   list.adapter=adapter
+   input.addTextChangedListener(object:TextWatcher{
+    override fun beforeTextChanged(s:CharSequence?,start:Int,count:Int,after:Int){}
+    override fun onTextChanged(s:CharSequence?,start:Int,before:Int,count:Int){adapter.filter.filter(s?.toString()?.trim().orEmpty())}
+    override fun afterTextChanged(s:Editable?){}
+   })
    box.addView(input);box.addView(list,LinearLayout.LayoutParams(-1,dp(340)))
    val dialog=themedDialog().setTitle("Search NSE stock").setView(box).setNegativeButton("Cancel",null).create()
-   list.setOnItemClickListener{_,_,p,_->insightsStock=rows[p];insightsFrames=emptyList();insightsStatus="Selected "+rows[p].symbol;dialog.dismiss();render("Stock Insights")}
+   list.setOnItemClickListener{_,_,position,_->
+    val symbol=adapter.getItem(position)?:return@setOnItemClickListener
+    val selected=stockBySymbol[symbol]?:return@setOnItemClickListener
+    insightsStock=selected;insightsFrames=emptyList();insightsStatus="Selected "+selected.symbol
+    dialog.dismiss();render("Stock Insights")
+   }
+   dialog.setOnShowListener{
+    dialog.window?.setSoftInputMode(android.view.WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE)
+   }
    dialog.show()
   }
   private fun stockInsightsPage(){
