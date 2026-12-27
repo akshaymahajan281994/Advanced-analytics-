@@ -3931,13 +3931,14 @@ private fun homeStockSearch(){
    }
   }
   private fun startStockInsightsScan(stock:Stock){
+   if(insightsLoading)return
    val token=TokenVault.read(this);if(token.isNullOrBlank()){toast("Connect Upstox first.");return}
    insightsLoading=true;insightsFrames=emptyList();insightsStatus="Starting "+stock.symbol+" analysis…";render("Stock Insights")
    thread(name="NsePulse-StockInsights"){
     val out=mutableListOf<StockInsightsFrame>()
     stockInsightsTimeframes.forEachIndexed{index,tf->
      try{
-      runOnUiThread{if(page=="Stock Insights"){insightsStatus="Scanning "+tf+" ("+(index+1)+"/7)";render("Stock Insights")}}
+      // Avoid rebuilding the complete Stock Insights view for each timeframe.
       val (unit,interval)=timeframeSpec(tf);val today=LocalDate.now(java.time.ZoneId.of("Asia/Kolkata"));val from=PatternTimeframeRules.lookbackStart(tf,today).toString();val key=java.net.URLEncoder.encode(stock.instrumentKey,"UTF-8")
       val url="https://api.upstox.com/v3/historical-candle/"+key+"/"+unit+"/"+interval+"/"+today+"/"+from
       val h=fetchPatternCandlesWithRetry(Request.Builder().url(url).header("Accept","application/json").header("Authorization","Bearer "+token).build())
@@ -3965,9 +3966,14 @@ private fun homeStockSearch(){
       val up=setups.count{it.direction=="Bullish"&&it.status!="Negated"};val dn=setups.count{it.direction=="Bearish"&&it.status!="Negated"}
       out.add(StockInsightsFrame(tf,batch.candles.last().close,if(up>dn)"Bullish" else if(dn>up)"Bearish" else "Mixed",deduplicatePatternSetups(setups).sortedByDescending{it.qualityScore}))
      }catch(e:Exception){out.add(StockInsightsFrame(tf,0.0,"Unavailable",emptyList(),(e.message?:e.javaClass.simpleName).take(140)));recordAppLog("Stock Insights "+stock.symbol+" "+tf+" · "+(e.message?:e.javaClass.simpleName))}
-     Thread.sleep(300L);runOnUiThread{if(insightsStock?.instrumentKey==stock.instrumentKey){insightsFrames=out.toList();insightsStatus="Analysed "+out.size+"/7 timeframes · "+out.count{it.error==null}+" successful.";if(page=="Stock Insights")render("Stock Insights")}}
+     // Publish the accumulated result once, after all seven timeframes finish.
+     Thread.sleep(180L)
     }
-    runOnUiThread{insightsLoading=false;insightsFrames=out.toList();insightsStatus="Analysis complete · "+out.count{it.error==null}+"/7 timeframes successful.";if(page=="Stock Insights")render("Stock Insights")}
+    runOnUiThread{
+     if(insightsStock?.instrumentKey==stock.instrumentKey){insightsFrames=out.toList();insightsStatus="Analysis complete · "+out.count{it.error==null}+"/7 timeframes successful."}
+     insightsLoading=false
+     if(page=="Stock Insights")render("Stock Insights")
+    }
    }
   }
 private fun chartPatternsPage(){
