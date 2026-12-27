@@ -3925,19 +3925,19 @@ private fun homeStockSearch(){
    val (loaded,total,available)=stockInsightsCoverage()
    val pct=if(total>0)(loaded*100/total).coerceIn(0,100) else 0
    val complete=available&&loaded>=total&&total>0
-   val panel=LinearLayout(this).apply{orientation=1;setPadding(dp(12),dp(9),dp(12),dp(9));background=glassPanel(panel(),12)}
+   val coverageCard=LinearLayout(this).apply{orientation=1;setPadding(dp(12),dp(9),dp(12),dp(9));background=glassPanel(panel(),12)}
    val row=LinearLayout(this).apply{gravity=Gravity.CENTER_VERTICAL}
    row.addView(txt("STOCKS LOADED",9f,muted(),true),LinearLayout.LayoutParams(0,-2,1f))
    row.addView(txt(if(!available)"Not loaded" else if(complete)"Complete" else "Incomplete",10f,if(complete)positive() else if(available)accent else muted(),true))
-   panel.addView(row)
-   panel.addView(txt(if(!available)"0 / $total · Instrument list not downloaded" else "$loaded / $total",20f,ink(),true).apply{setPadding(0,dp(4),0,dp(2))})
-   panel.addView(txt(if(!available)"Load the selected index constituents to see coverage." else "$pct% of expected constituents available",9f,muted()))
+   coverageCard.addView(row)
+   coverageCard.addView(txt(if(!available)"0 / — · Instrument list not downloaded" else "$loaded / $total",20f,ink(),true).apply{setPadding(0,dp(4),0,dp(2))})
+   coverageCard.addView(txt(if(!available)"Load the selected index constituents to see coverage." else "$pct% of expected constituents available",9f,muted()))
    val track=View(this).apply{background=GradientDrawable().apply{setColor(paletteColors().divider);cornerRadius=dp(5).toFloat()}}
    val fill=View(this).apply{background=GradientDrawable().apply{setColor(if(complete)positive() else accent);cornerRadius=dp(5).toFloat()}}
    val frame=FrameLayout(this).apply{addView(track,FrameLayout.LayoutParams(-1,dp(6)));addView(fill,FrameLayout.LayoutParams(0,dp(6)))}
    frame.post{val width=(frame.width*pct/100f).toInt();fill.layoutParams=FrameLayout.LayoutParams(width,dp(6))}
-   panel.addView(frame,LinearLayout.LayoutParams(-1,dp(6)).apply{topMargin=dp(7)})
-   content.addView(panel,LinearLayout.LayoutParams(-1,-2).apply{bottomMargin=dp(8)})
+   coverageCard.addView(frame,LinearLayout.LayoutParams(-1,dp(6)).apply{topMargin=dp(7)})
+   content.addView(coverageCard,LinearLayout.LayoutParams(-1,-2).apply{bottomMargin=dp(8)})
   }
   private fun stockInsightsSearchField():AutoCompleteTextView{
    val all=stockInsightsUniverse(insightsUniverse)
