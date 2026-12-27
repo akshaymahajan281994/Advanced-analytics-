@@ -2263,6 +2263,48 @@ private fun homeStockSearch(){
  }
  private data class PatternTradeSetup(val symbol:String,val pattern:String,val direction:String,val status:String,val entry:Double?,val stop:Double,val target:Double,val upsidePct:Double?,val riskReward:Double?,val note:String,val qualityScore:Int=0,val neckline:Double=0.0,val ltp:Double?=null,val atr:Double=0.0,val invalidationLevel:Double=0.0,val candleConfirmedStatus:String?=null,val tentativeTarget:Double=0.0,val confirmationVolume:Double=0.0,val confirmationAverageVolume20:Double=0.0,val confirmationRelativeVolume:Double=0.0,val targetLifecycleStatus:String="TENTATIVE",val savedGeometry:String="",val signalTimestamp:Long=0L,val stateTimestamp:Long=signalTimestamp,val signalAgeCandles:Int=-1,val confirmationTimestamp:Long=0L)
  private data class StockInsightsFrame(val timeframe:String,val close:Double,val trend:String,val setups:List<PatternTradeSetup>,val error:String?=null)
+ private data class InsightsVerdict(val action:String,val title:String,val explanation:String,val higherScore:Double,val lowerScore:Double)
+ private fun stockInsightsVerdict(frames:List<StockInsightsFrame>):InsightsVerdict{
+  val weights=mapOf("Monthly" to 4.0,"Weekly" to 3.0,"Daily" to 3.0,"4 Hour" to 2.0,"2 Hour" to 1.5,"1 Hour" to 1.0,"30 Min" to 0.75)
+  fun frameScore(frame:StockInsightsFrame):Double{
+   if(frame.error!=null||frame.setups.isEmpty())return 0.0
+   val scores=frame.setups.mapNotNull{setup->
+    if(setup.status=="Negated")return@mapNotNull null
+    val direction=when(setup.direction){"Bullish"->1.0;"Bearish"->-1.0;else->0.0}
+    val statusWeight=when{setup.status=="Breakout"||setup.status=="Breakdown"->1.0;setup.status.startsWith("Ready")->0.55;setup.status=="Detected"->0.30;setup.status=="Pattern detected"->0.20;else->0.15}
+    val quality=(0.5+setup.qualityScore.coerceIn(0,100)/200.0)
+    direction*statusWeight*quality
+   }
+   return if(scores.isEmpty())0.0 else scores.average().coerceIn(-1.0,1.0)
+  }
+  val byName=frames.associateBy{it.timeframe}
+  val daily=byName["Daily"];val weekly=byName["Weekly"]
+  val higherNames=listOf("Monthly","Weekly","Daily")
+  val lowerNames=listOf("4 Hour","2 Hour","1 Hour","30 Min")
+  fun weighted(names:List<String>):Double{
+   var total=0.0;var weight=0.0
+   names.forEach{name->val f=byName[name]?:return@forEach;if(f.error!=null)return@forEach;val w=weights[name]?:1.0;total+=frameScore(f)*w;weight+=w}
+   return if(weight==0.0)0.0 else total/weight
+  }
+  val higher=weighted(higherNames);val lower=weighted(lowerNames)
+  val dataReady=daily?.error==null&&weekly?.error==null
+  val action=when{
+   !dataReady->"WAIT"
+   higher>=0.20&&lower>=0.12&&frameScore(daily!!)>0.0&&frameScore(weekly!!)>=0.0->"BUY"
+   higher<=-0.20&&lower<=-0.12&&frameScore(daily!!)<0.0&&frameScore(weekly!!)<=0.0->"SELL"
+   else->"WAIT"
+  }
+  val title=when(action){"BUY"->"Bullish alignment";"SELL"->"Bearish alignment";else->"Timeframe conflict / confirmation pending"}
+  val explanation=when{
+   !dataReady->"Daily and Weekly data are required for a directional verdict. Missing data is not treated as neutral."
+   action=="BUY"->"Monthly, Weekly and Daily bias is bullish, with supporting lower-timeframe momentum. Wait for a valid entry trigger and define risk before trading."
+   action=="SELL"->"Monthly, Weekly and Daily bias is bearish, with supporting lower-timeframe momentum. Wait for a valid entry trigger and define risk before trading."
+   higher>0.10&&lower<0.0->"Higher timeframes lean bullish, but lower-timeframe momentum is bearish. Wait for alignment."
+   higher< -0.10&&lower>0.0->"Higher timeframes lean bearish, but lower-timeframe momentum is bullish. This may be a countertrend rally; avoid treating it as a confirmed long."
+   else->"The available timeframe signals are mixed or too weak for a directional verdict. Wait for stronger alignment."
+  }
+  return InsightsVerdict(action,title,explanation,higher,lower)
+ }
  private data class AtrSwingPoint(val index:Int,val price:Double,val isHigh:Boolean,val atr:Double)
  private fun atrBasedPatternSwings(rows:List<org.json.JSONArray>,lookback:Int=80):List<AtrSwingPoint>{
   data class Bar(val high:Double,val low:Double,val close:Double)
@@ -3823,8 +3865,15 @@ private fun homeStockSearch(){
    if(insightsFrames.isEmpty())return
    val bull=insightsFrames.sumOf{it.setups.count{s->s.direction=="Bullish"&&s.status!="Negated"}}
    val bear=insightsFrames.sumOf{it.setups.count{s->s.direction=="Bearish"&&s.status!="Negated"}}
-   val mood=when{bull>bear*1.25->"Bullish";bear>bull*1.25->"Bearish";bull+bear==0->"Neutral";else->"Mixed"}
-   card("Overall assessment",mood+" · Bullish pattern signals "+bull+" · Bearish pattern signals "+bear+" · "+insightsFrames.count{it.error==null}+"/7 timeframes analysed")
+   val verdict=stockInsightsVerdict(insightsFrames)
+   val verdictColor=when(verdict.action){"BUY"->positive();"SELL"->negative();else->accent}
+   val verdictCard=LinearLayout(this).apply{orientation=1;setPadding(dp(13),dp(12),dp(13),dp(12));background=glassPanel(panel(),14)}
+   verdictCard.addView(txt("OVERALL TRADING VERDICT",9f,muted(),true))
+   verdictCard.addView(txt(verdict.action+" · "+verdict.title,17f,verdictColor,true).apply{setPadding(0,dp(4),0,dp(5))})
+   verdictCard.addView(txt(verdict.explanation,10f,ink()))
+   verdictCard.addView(txt("Higher-timeframe bias: "+String.format(Locale.US,"%+.2f",verdict.higherScore)+" · Entry-timeframe momentum: "+String.format(Locale.US,"%+.2f",verdict.lowerScore),9f,muted()).apply{setPadding(0,dp(7),0,dp(2))})
+   verdictCard.addView(txt("Pattern observations · Bullish "+bull+" · Bearish "+bear+" · "+insightsFrames.count{it.error==null}+"/7 timeframes analysed",9f,muted()))
+   content.addView(verdictCard,LinearLayout.LayoutParams(-1,-2).apply{topMargin=dp(8);bottomMargin=dp(12)})
    heading("Patterns by timeframe","Tap a pattern to open its chart and simulations.")
    insightsFrames.forEach{f->
     val section=LinearLayout(this).apply{orientation=1;setPadding(dp(11),dp(9),dp(11),dp(9));background=glassPanel(panel(),12)}
