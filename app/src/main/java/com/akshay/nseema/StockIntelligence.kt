@@ -31,12 +31,6 @@ internal object StockIntelligence {
         val sampleSize: Int
     )
 
-    data class HorizonAssessment(
-        val horizon: Horizon,
-        val eligible: Boolean,
-        val reasons: List<String>
-    )
-
     /**
      * Directional EMA setup score (0..100). This ranks technical alignment;
      * it is not a probability or a trade recommendation. Missing inputs are
@@ -206,38 +200,4 @@ internal object StockIntelligence {
         104,24,true,false,false,false
     )
 
-    /** Conservative eligibility gates; horizon-specific thresholds, not predictions. */
-    fun assess(
-        horizon: Horizon,
-        score: Int,
-        adx: Double?,
-        relativeVolume: Double?,
-        trendAligned: Boolean,
-        confirmedSetup: Boolean,
-        dataAvailable: Boolean
-    ): HorizonAssessment {
-        val reasons = mutableListOf<String>()
-        if (!dataAvailable) reasons += "Insufficient completed-candle history"
-        if (!confirmedSetup) reasons += "No confirmed setup"
-        when (horizon) {
-            Horizon.INTRADAY -> {
-                if (adx == null || !adx.isFinite() || adx < 18.0) reasons += "Intraday trend strength below threshold"
-                if (relativeVolume == null || !relativeVolume.isFinite() || relativeVolume < 1.2) reasons += "Intraday participation not confirmed"
-                if (!trendAligned) reasons += "Intraday trend is mixed or unavailable"
-                if (score < 65) reasons += "Quality score below 65"
-            }
-            Horizon.SWING -> {
-                if (adx == null || !adx.isFinite() || adx < 20.0) reasons += "Swing trend strength below threshold"
-                if (relativeVolume == null || !relativeVolume.isFinite() || relativeVolume < 1.3) reasons += "Volume confirmation below threshold"
-                if (score < 70) reasons += "Quality score below 70"
-                if (!trendAligned) reasons += "Daily and weekly trend are not aligned"
-            }
-            Horizon.POSITIONAL -> {
-                if (adx == null || !adx.isFinite() || adx < 22.0) reasons += "Positional trend strength below threshold"
-                if (score < 75) reasons += "Quality score below 75"
-                if (!trendAligned) reasons += "Weekly and monthly trend are not aligned"
-            }
-        }
-        return HorizonAssessment(horizon, reasons.isEmpty(), reasons)
-    }
 }
