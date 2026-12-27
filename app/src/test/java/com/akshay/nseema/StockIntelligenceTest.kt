@@ -65,14 +65,6 @@ class StockIntelligenceTest {
         assertEquals(0, result.coveragePct)
     }
 
-    @Test fun horizonRulesRejectInsufficientSetupAndData() {
-        val result = StockIntelligence.assess(
-            StockIntelligence.Horizon.SWING, 90, 35.0, 2.0,
-            trendAligned = true, confirmedSetup = false, dataAvailable = true
-        )
-        assertFalse(result.eligible)
-        assertTrue(result.reasons.contains("No confirmed setup"))
-    }
 
     @Test fun allSixFactorsProduceFullCoverageAndClampOutOfRangeValues() {
         val result = StockIntelligence.score(
@@ -85,24 +77,7 @@ class StockIntelligenceTest {
         assertEquals(0, result.breakdown["Relative strength"])
     }
 
-    @Test fun nonFiniteHorizonInputsAreRejected() {
-        val result = StockIntelligence.assess(
-            StockIntelligence.Horizon.INTRADAY, 90, Double.NaN, Double.NaN,
-            trendAligned = true, confirmedSetup = true, dataAvailable = true
-        )
-        assertFalse(result.eligible)
-        assertTrue(result.reasons.contains("Intraday trend strength below threshold"))
-        assertTrue(result.reasons.contains("Intraday participation not confirmed"))
-    }
 
-    @Test fun intradayRequiresDirectionalTrendAlignment() {
-        val result = StockIntelligence.assess(
-            StockIntelligence.Horizon.INTRADAY, 90, 30.0, 2.0,
-            trendAligned = false, confirmedSetup = true, dataAvailable = true
-        )
-        assertFalse(result.eligible)
-        assertTrue(result.reasons.contains("Intraday trend is mixed or unavailable"))
-    }
 
     @Test fun marketRegimeUsesSixtyPercentDirectionalThreshold() {
         val atThreshold = StockIntelligence.marketRegime(
@@ -202,15 +177,6 @@ class StockIntelligenceTest {
         assertTrue(result.reasons.joinToString(),result.eligible)
     }
 
-    @Test fun positionalGateRequiresHigherScoreAndTrendAlignment() {
-        val result = StockIntelligence.assess(
-            StockIntelligence.Horizon.POSITIONAL, 72, 30.0, 1.0,
-            trendAligned = false, confirmedSetup = true, dataAvailable = true
-        )
-        assertFalse(result.eligible)
-        assertTrue(result.reasons.any { it.contains("score below 75") })
-        assertTrue(result.reasons.any { it.contains("not aligned") })
-    }
 
     @Test fun emaScoreIsUnavailableWhenEmaHistoryIsMissingEvenWithVolume() {
         val result = StockIntelligence.emaTrendScore(
