@@ -3891,7 +3891,7 @@ private fun homeStockSearch(){
      insightsUniverse=code;prefs.edit().putString("insights_universe",code).apply()
      insightsStock=null;insightsFrames=emptyList()
      val count=runCatching{org.json.JSONArray(prefs.getString("universe_instruments_"+code,"[]")?:"[]").length()}.getOrDefault(0)
-     insightsStatus=if(count>0)options[which].first+" selected · "+count+" instruments available." else options[which].first+" selected · use Load stocks to download this universe.""
+     insightsStatus=if(count>0)options[which].first+" selected · "+count+" instruments available." else options[which].first+" selected · use Load stocks to download this universe."
      dialog.dismiss();render("Stock Insights")
     }.setNegativeButton("Cancel",null).show()
   }
@@ -3971,7 +3971,7 @@ private fun homeStockSearch(){
    shown.forEach{stock->
     val item=LinearLayout(this).apply{orientation=0;gravity=Gravity.CENTER_VERTICAL;setPadding(dp(12),dp(10),dp(10),dp(10));background=glassPanel(panel(),10)}
     item.addView(txt(stock.symbol,12f,ink(),true),LinearLayout.LayoutParams(0,-2,1f))
-    item.addView(txt("Select  ›",10f,accent(),true))
+    item.addView(txt("Select  ›",10f,muted(),true))
     item.setOnClickListener{insightsStock=stock;insightsFrames=emptyList();insightsQuoteUpdatedAt=0L;insightsStatus="Selected "+stock.symbol;render("Stock Insights")}
     content.addView(item,LinearLayout.LayoutParams(-1,-2).apply{bottomMargin=dp(5)})
    }
