@@ -120,8 +120,9 @@ class MainActivity:Activity(){
  private val stocks=mutableListOf<Stock>()
  private val watch=linkedSetOf<String>()
  private val quoteHandler=android.os.Handler(android.os.Looper.getMainLooper())
- private val autoQuoteRefresh=object:Runnable{override fun run(){if(page=="Home"||page=="Scanner"||page=="Trend Bias"||page=="Details"||page=="Patterns"||page=="Pattern Analysis"||page=="Stock Insights"){if(TokenVault.read(this@MainActivity)!=null){when(page){"Patterns"->refreshPatternLiveQuotes();"Pattern Analysis"->refreshPatternAnalysisLiveQuote();else->{val symbol=if(page=="Details")selected?.symbol else null;refreshLiveQuotes(false,symbol,false);if(page=="Home")refreshIndexQuotes(false)}}}};quoteHandler.postDelayed(this,10_000L)}}
- override fun onResume(){super.onResume();pulseAnimator?.start();quoteHandler.removeCallbacks(autoQuoteRefresh);quoteHandler.postDelayed(autoQuoteRefresh,10_000L)}
+ private fun quoteRefreshDelayMs():Long { val now=java.time.ZonedDateTime.now(java.time.ZoneId.of("Asia/Kolkata"));val open=now.dayOfWeek.value in 1..5&&now.toLocalTime()>=java.time.LocalTime.of(9,15)&&now.toLocalTime()<=java.time.LocalTime.of(15,30);return if(open)10_000L else 60_000L }
+ private val autoQuoteRefresh=object:Runnable{override fun run(){if(!isFinishing&&TokenVault.read(this@MainActivity)!=null){when(page){"Patterns"->refreshPatternLiveQuotes();"Pattern Analysis"->refreshPatternAnalysisLiveQuote();"Stock Insights"->refreshStockInsightsQuote();"Home","Scanner","Trend Bias","Details"->{val symbol=if(page=="Details")selected?.symbol else null;refreshLiveQuotes(false,symbol,false);if(page=="Home")refreshIndexQuotes(false)}}};quoteHandler.postDelayed(this,quoteRefreshDelayMs())}}
+ override fun onResume(){super.onResume();pulseAnimator?.start();quoteHandler.removeCallbacks(autoQuoteRefresh);quoteHandler.postDelayed(autoQuoteRefresh,quoteRefreshDelayMs())}
  override fun onPause(){quoteHandler.removeCallbacks(autoQuoteRefresh);ambientGlow?.stop();super.onPause()}
  @Volatile private var quoteRefreshRunning=false
  @Volatile private var indexQuoteRefreshRunning=false
@@ -1480,8 +1481,8 @@ private fun homeStockSearch(){
      "Bullish trend bias"->bias.startsWith("BULLISH")
      "Bearish trend bias"->bias.startsWith("BEARISH")
      "High relative volume (≥1.5x)"->s.relativeVolume>=1.5
-     "Confirmed breakout"->s.breakoutConfirmed
-     "Confirmed breakdown"->s.breakdownConfirmed
+     "Confirmed breakout (20-candle)"->s.breakoutConfirmed
+     "Confirmed breakdown (20-candle)"->s.breakdownConfirmed
      "Golden Cross"->s.golden
      "Death Cross"->s.death
      "Price above EMA 20"->s.ema20Available&&s.e20>0&&s.close>s.e20
@@ -1914,7 +1915,8 @@ private fun homeStockSearch(){
  private fun ensureHorizonData(base:Stock){
   val token=TokenVault.read(this)?:return
   if(horizonDataFetchRunning)return
-  val required=listOf("30 Min","1 Hour","2 Hour","4 Hour","Daily","Weekly","Monthly")
+  // Only fetch the selected timeframe on Details; other horizon frames use cache.
+  val required=listOf(timeframe)
   val now=System.currentTimeMillis()
   fun retryKey(label:String)="horizon_retry_"+base.instrumentKey.hashCode()+"_"+timeframeCacheUnit(label)
   val missing=required.filter{label->
@@ -3999,7 +4001,18 @@ private fun homeStockSearch(){
     content.addView(section,LinearLayout.LayoutParams(-1,-2).apply{bottomMargin=dp(7)})
    }
   }
-  private fun startStockInsightsScan(stock:Stock){
+  private fun refreshStockInsightsQuote(){
+  if(page!="Stock Insights"||insightsLoading)return
+  val current=insightsStock?:return
+  val token=TokenVault.read(this)?:return
+  thread(name="NsePulse-InsightsQuote"){
+   try{
+    val price=fetchPatternLiveLtp(token,current.instrumentKey)?:return@thread
+    runOnUiThread{if(page=="Stock Insights"&&insightsStock?.instrumentKey==current.instrumentKey){insightsStock=insightsStock?.copy(ltp=price);render("Stock Insights")}}
+   }catch(e:Exception){recordAppLog("Stock Insights quote · "+current.symbol+" · "+(e.message?:e.javaClass.simpleName))}
+  }
+ }
+ private fun startStockInsightsScan(stock:Stock){
    if(insightsLoading)return
    val token=TokenVault.read(this);if(token.isNullOrBlank()){toast("Connect Upstox first.");return}
    insightsLoading=true;insightsFrames=emptyList();insightsStatus="Starting "+stock.symbol+" analysis…";render("Stock Insights")
