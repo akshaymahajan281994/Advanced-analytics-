@@ -99,7 +99,7 @@ class MainActivity:Activity(){
  private var patternUniverse="NIFTY50"
  private var trendBiasUniverse="NIFTY50"
  private var patternSignalFilter="All signals"
- private var insightsUniverse=prefs.getString("insights_universe", "NIFTY50")?:"NIFTY50"
+ private var insightsUniverse="NIFTY50"
  private var insightsStock:Stock?=null
  private var insightsFrames:List<StockInsightsFrame> = emptyList()
  private var insightsLoading=false
@@ -216,6 +216,7 @@ class MainActivity:Activity(){
    patternUniverse=prefs.getString("pattern_universe","NIFTY50")?:"NIFTY50"
     patternTimeframe=prefs.getString("pattern_timeframe","Daily")?:"Daily"
    source=prefs.getString("source","Upstox API")?:"Upstox API"
+   insightsUniverse=prefs.getString("insights_universe","NIFTY50")?:"NIFTY50"
    watch.addAll(prefs.getStringSet("watch",emptySet())?:emptySet())
    render("Home")
   }.onFailure { error ->
