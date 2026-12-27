@@ -2196,6 +2196,7 @@ private fun homeStockSearch(){
    val horizonSignal=if(assessment.eligible)assessment.direction else "NO TRADE"
    row.addView(txt(horizonSignal,10f,if(assessment.eligible)positive() else negative(),true))
    val primary=assessment.primary;val confirm=assessment.confirmation
+   assessment.warnings.forEach{warning->box.addView(txt("WARNING · "+warning,9f,accent).apply{setPadding(0,dp(5),0,dp(2))})}
    val info=txt("ⓘ",18f,accent,true).apply{
     gravity=Gravity.CENTER;contentDescription="Explain ${assessment.horizon.name.lowercase(Locale.US)} suitability criteria"
     setPadding(dp(9),0,dp(2),0);isClickable=true;isFocusable=true
