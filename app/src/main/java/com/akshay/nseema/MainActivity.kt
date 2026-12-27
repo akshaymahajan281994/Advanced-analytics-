@@ -2263,7 +2263,7 @@ private fun homeStockSearch(){
  }
  private data class PatternTradeSetup(val symbol:String,val pattern:String,val direction:String,val status:String,val entry:Double?,val stop:Double,val target:Double,val upsidePct:Double?,val riskReward:Double?,val note:String,val qualityScore:Int=0,val neckline:Double=0.0,val ltp:Double?=null,val atr:Double=0.0,val invalidationLevel:Double=0.0,val candleConfirmedStatus:String?=null,val tentativeTarget:Double=0.0,val confirmationVolume:Double=0.0,val confirmationAverageVolume20:Double=0.0,val confirmationRelativeVolume:Double=0.0,val targetLifecycleStatus:String="TENTATIVE",val savedGeometry:String="",val signalTimestamp:Long=0L,val stateTimestamp:Long=signalTimestamp,val signalAgeCandles:Int=-1,val confirmationTimestamp:Long=0L)
  private data class StockInsightsFrame(val timeframe:String,val close:Double,val trend:String,val setups:List<PatternTradeSetup>,val error:String?=null)
- private data class InsightsVerdict(val action:String,val title:String,val explanation:String,val higherScore:Double,val lowerScore:Double)
+ private data class InsightsVerdict(val action:String,val title:String,val explanation:String,val entryPlan:String,val higherScore:Double,val lowerScore:Double)
  private fun stockInsightsVerdict(frames:List<StockInsightsFrame>):InsightsVerdict{
   val weights=mapOf("Monthly" to 4.0,"Weekly" to 3.0,"Daily" to 3.0,"4 Hour" to 2.0,"2 Hour" to 1.5,"1 Hour" to 1.0,"30 Min" to 0.75)
   fun frameScore(frame:StockInsightsFrame):Double{
@@ -2297,13 +2297,21 @@ private fun homeStockSearch(){
   val title=when(action){"BUY"->"Bullish alignment";"SELL"->"Bearish alignment";else->"Timeframe conflict / confirmation pending"}
   val explanation=when{
    !dataReady->"Daily and Weekly data are required for a directional verdict. Missing data is not treated as neutral."
-   action=="BUY"->"Monthly, Weekly and Daily bias is bullish, with supporting lower-timeframe momentum. Wait for a valid entry trigger and define risk before trading."
-   action=="SELL"->"Monthly, Weekly and Daily bias is bearish, with supporting lower-timeframe momentum. Wait for a valid entry trigger and define risk before trading."
-   higher>0.10&&lower<0.0->"Higher timeframes lean bullish, but lower-timeframe momentum is bearish. Wait for alignment."
-   higher< -0.10&&lower>0.0->"Higher timeframes lean bearish, but lower-timeframe momentum is bullish. This may be a countertrend rally; avoid treating it as a confirmed long."
-   else->"The available timeframe signals are mixed or too weak for a directional verdict. Wait for stronger alignment."
+   action=="BUY"->"Monthly, Weekly and Daily bias is bullish, with supporting lower-timeframe momentum."
+   action=="SELL"->"Monthly, Weekly and Daily bias is bearish, with supporting lower-timeframe momentum."
+   higher>0.10&&lower<0.0->"Higher timeframes lean bullish, but lower-timeframe momentum is bearish. This may be a pullback within the larger uptrend."
+   higher< -0.10&&lower>0.0->"Higher timeframes lean bearish, but lower-timeframe momentum is bullish. This may be a countertrend rally within the larger downtrend."
+   else->"The available timeframe signals are mixed or too weak for a directional verdict."
   }
-  return InsightsVerdict(action,title,explanation,higher,lower)
+  val entryPlan=when{
+   !dataReady->"ENTRY: No trade plan yet. First obtain valid Daily and Weekly data; do not infer a direction from incomplete timeframes."
+   action=="BUY"->"ENTRY: Prefer a pullback toward a support / breakout-retest area, then wait for a completed 1H or 4H bullish candle close or bullish pattern confirmation. Enter only if the stop can sit below the recent swing low / invalidation level and the reward-to-risk is acceptable."
+   action=="SELL"->"ENTRY: Prefer a bounce toward resistance / breakdown-retest area, then wait for a completed 1H or 4H bearish candle close or bearish pattern confirmation. Enter only if the stop can sit above the recent swing high / invalidation level and the reward-to-risk is acceptable."
+   higher>0.10&&lower<0.0->"ENTRY: Do not buy while 1H / 4H momentum is still bearish. Wait for the pullback to stop, then require a completed 1H bullish breakout or bullish retest confirmation. A more conservative entry waits for Daily to remain bullish at its close. If price instead breaks the higher-timeframe support, cancel the long idea. Countertrend shorts are not preferred."
+   higher< -0.10&&lower>0.0->"ENTRY: Do not chase the 1H / 4H rally with a fresh long. Wait for the rally to fail at resistance and for a completed 1H bearish breakdown / rejection confirmation; a 4H bearish confirmation is stronger. If Daily closes back above its broken resistance and holds it on a retest, cancel the short idea. Countertrend longs are higher risk."
+   else->"ENTRY: Stand aside until a clear structure forms. Wait for at least one completed 1H / 4H candle close in the intended direction, ideally supported by a retest, while Daily / Weekly bias does not directly oppose the trade. Define invalidation first; skip the setup if reward-to-risk is poor."
+  }
+  return InsightsVerdict(action,title,explanation,entryPlan,higher,lower)
  }
  private data class AtrSwingPoint(val index:Int,val price:Double,val isHigh:Boolean,val atr:Double)
  private fun atrBasedPatternSwings(rows:List<org.json.JSONArray>,lookback:Int=80):List<AtrSwingPoint>{
@@ -3870,7 +3878,7 @@ private fun homeStockSearch(){
    val verdictCard=LinearLayout(this).apply{orientation=1;setPadding(dp(13),dp(12),dp(13),dp(12));background=glassPanel(panel(),14)}
    verdictCard.addView(txt("OVERALL TRADING VERDICT",9f,muted(),true))
    verdictCard.addView(txt(verdict.action+" · "+verdict.title,17f,verdictColor,true).apply{setPadding(0,dp(4),0,dp(5))})
-   verdictCard.addView(txt(verdict.explanation,10f,ink()))
+   verdictCard.addView(txt(verdict.explanation,10f,ink()))\n   verdictCard.addView(txt(verdict.entryPlan,10f,ink()).apply{setPadding(0,dp(9),0,dp(2))})
    verdictCard.addView(txt("Higher-timeframe bias: "+String.format(Locale.US,"%+.2f",verdict.higherScore)+" · Entry-timeframe momentum: "+String.format(Locale.US,"%+.2f",verdict.lowerScore),9f,muted()).apply{setPadding(0,dp(7),0,dp(2))})
    verdictCard.addView(txt("Pattern observations · Bullish "+bull+" · Bearish "+bear+" · "+insightsFrames.count{it.error==null}+"/7 timeframes analysed",9f,muted()))
    content.addView(verdictCard,LinearLayout.LayoutParams(-1,-2).apply{topMargin=dp(8);bottomMargin=dp(12)})
