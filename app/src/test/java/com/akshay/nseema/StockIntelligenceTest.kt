@@ -50,7 +50,7 @@ class StockIntelligenceTest {
             relativeVolume = null, bullish = false
         )
         assertEquals(100, bearish.total)
-        assertEquals(90, bearish.coveragePct)
+        assertEquals(100, bearish.coveragePct)
         assertFalse(bearish.breakdown.containsKey("Relative volume"))
     }
 
@@ -152,7 +152,7 @@ class StockIntelligenceTest {
             horizonFrame("2 Hour",candles=250),horizonFrame("4 Hour",candles=250)
         )
         assertFalse(result.eligible)
-        assertTrue(result.reasons.any{it.contains("200 completed candles")})
+        assertTrue(result.reasons.any{it.contains("250 completed candles")})
     }
 
     @Test fun horizonEngineRequiresDirectionMatchedBearishBreakdown() {
@@ -176,7 +176,7 @@ class StockIntelligenceTest {
         val monthly=horizonFrame("Monthly",setup=false,rv=0.1)
         val result=StockIntelligence.assessPositional(weekly,monthly)
         assertTrue(result.eligible)
-        assertEquals(85,result.coveragePct)
+        assertEquals(100,result.coveragePct)
     }
 
     @Test fun swingWeeklyConfirmationNeedsOnlyFiftyTwoCandlesAndEma50() {
@@ -212,23 +212,35 @@ class StockIntelligenceTest {
         assertTrue(result.reasons.any { it.contains("not aligned") })
     }
 
-    @Test fun baselineCurrentEmaScoreAllowsVolumeOnlyWhenEmasAreMissing() {
+    @Test fun emaScoreIsUnavailableWhenEmaHistoryIsMissingEvenWithVolume() {
         val result = StockIntelligence.emaTrendScore(
             close = 100.0, ema20 = null, ema50 = null, ema200 = null,
             goldenCross = false, deathCross = false,
             breakoutConfirmed = false, breakdownConfirmed = false,
             relativeVolume = 2.0, bullish = true
         )
-        assertEquals(100, result.total)
-        assertEquals(10, result.availableWeight)
-        assertEquals(10, result.coveragePct)
+        assertEquals(0, result.total)
+        assertEquals(0, result.availableWeight)
+        assertEquals(0, result.coveragePct)
     }
 
-    @Test fun baselineCurrentHorizonScoreOmitsSetupWeightWhenNoSetupFlagExists() {
+    @Test fun horizonScoreIncludesMissingConfirmedSetupAsZeroWeightContribution() {
         val daily = horizonFrame("Daily", setup = false)
         val weekly = horizonFrame("Weekly", setup = false)
         val result = StockIntelligence.assessSwing(daily, weekly)
-        assertEquals(75, result.coveragePct)
-        assertEquals(86, result.qualityScore)
+        assertEquals(100, result.coveragePct)
+        assertEquals(64, result.qualityScore)
+        assertTrue(result.reasons.any { it.contains("No direction-matched confirmed") })
+    }
+
+    @Test fun intradayContextConflictIsReportedAsWarningNotEligibilityReason() {
+        val result = StockIntelligence.assessIntraday(
+            horizonFrame("30 Min"),
+            horizonFrame("1 Hour"),
+            horizonFrame("2 Hour", ema20=90.0, ema50=95.0, ema200=100.0),
+            horizonFrame("4 Hour")
+        )
+        assertTrue(result.warnings.any { it.contains("context conflicts") })
+        assertFalse(result.reasons.any { it.contains("context conflicts") })
     }
 }
