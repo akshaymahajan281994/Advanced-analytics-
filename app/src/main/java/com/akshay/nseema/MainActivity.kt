@@ -4050,7 +4050,15 @@ private fun stockInsightsDashboard(){
    val track=View(this).apply{background=shape(paletteColors().divider)};val fill=View(this).apply{background=shape(positive())};val bar=FrameLayout(this).apply{addView(track,FrameLayout.LayoutParams(-1,dp(5)));addView(fill,FrameLayout.LayoutParams(0,dp(5)))}
    bar.post{fill.layoutParams=FrameLayout.LayoutParams((bar.width*(if(all.isEmpty())0 else analysed*100/all.size)/100f).toInt(),dp(5))};progress.addView(bar);content.addView(progress,LinearLayout.LayoutParams(-1,-2).apply{bottomMargin=dp(7)})
    val actionLabel=when{active->"Pattern analysis running…";savedRunning->"Resume analysis · 7 timeframes";completed>0->"↻  Analyse all stocks · 7 timeframes";else->"Analyse all stocks · 7 timeframes"}
-    val action=btn(actionLabel,true){if(!active){if(!savedRunning){insightsUniverseScanIndex=0;prefs.edit().putInt("pattern_insights_offset_"+insightsUniverse,0).putString("pattern_insights_results_"+insightsUniverse,"{}").apply()}startStockInsightsUniverseScan()}}
+    val action=btn(actionLabel,true){
+     if(!active){
+      if(!savedRunning){
+       insightsUniverseScanIndex=0
+       prefs.edit().putInt("pattern_insights_offset_"+insightsUniverse,0).putString("pattern_insights_results_"+insightsUniverse,"{}").apply()
+      }
+      startStockInsightsUniverseScan()
+     }
+    }
    action.isEnabled=!active;content.addView(action,LinearLayout.LayoutParams(-1,dp(40)).apply{bottomMargin=dp(7)})
    val search=EditText(this).apply{hint="Search stock symbol";isSingleLine=true;textSize=12f;setTextColor(ink());setHintTextColor(muted());inputType=InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_CAP_CHARACTERS;setPadding(dp(12),dp(7),dp(12),dp(7));background=shape(panel())}
    content.addView(search,LinearLayout.LayoutParams(-1,dp(42)).apply{bottomMargin=dp(6)})
