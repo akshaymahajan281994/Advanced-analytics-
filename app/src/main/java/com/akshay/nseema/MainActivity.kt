@@ -2264,55 +2264,65 @@ private fun homeStockSearch(){
  }
  private data class PatternTradeSetup(val symbol:String,val pattern:String,val direction:String,val status:String,val entry:Double?,val stop:Double,val target:Double,val upsidePct:Double?,val riskReward:Double?,val note:String,val qualityScore:Int=0,val neckline:Double=0.0,val ltp:Double?=null,val atr:Double=0.0,val invalidationLevel:Double=0.0,val candleConfirmedStatus:String?=null,val tentativeTarget:Double=0.0,val confirmationVolume:Double=0.0,val confirmationAverageVolume20:Double=0.0,val confirmationRelativeVolume:Double=0.0,val targetLifecycleStatus:String="TENTATIVE",val savedGeometry:String="",val signalTimestamp:Long=0L,val stateTimestamp:Long=signalTimestamp,val signalAgeCandles:Int=-1,val confirmationTimestamp:Long=0L)
  private data class StockInsightsFrame(val timeframe:String,val close:Double,val trend:String,val setups:List<PatternTradeSetup>,val error:String?=null)
- private data class InsightsVerdict(val action:String,val title:String,val explanation:String,val entryPlan:String,val higherScore:Double,val lowerScore:Double)
+ private data class InsightsVerdict(val bias:String,val action:String,val title:String,val explanation:String,val entryPlan:String,val higherScore:Double,val lowerScore:Double)
  private fun stockInsightsVerdict(frames:List<StockInsightsFrame>):InsightsVerdict{
   val weights=mapOf("Monthly" to 4.0,"Weekly" to 3.0,"Daily" to 3.0,"4 Hour" to 2.0,"2 Hour" to 1.5,"1 Hour" to 1.0,"30 Min" to 0.75)
-  fun frameScore(frame:StockInsightsFrame):Double{
-   if(frame.error!=null||frame.setups.isEmpty())return 0.0
+  fun frameScore(frame:StockInsightsFrame):Double?{
+   if(frame.error!=null)return null
    val scores=frame.setups.mapNotNull{setup->
     if(setup.status=="Negated")return@mapNotNull null
-    val direction=when(setup.direction){"Bullish"->1.0;"Bearish"->-1.0;else->0.0}
+    val direction=when(setup.direction){"Bullish"->1.0;"Bearish"->-1.0;else->return@mapNotNull null}
+    // Neutral candlesticks and non-directional observations do not vote.
     val statusWeight=when{setup.status=="Breakout"||setup.status=="Breakdown"->1.0;setup.status.startsWith("Ready")->0.55;setup.status=="Detected"->0.30;setup.status=="Pattern detected"->0.20;else->0.15}
-    val quality=(0.5+setup.qualityScore.coerceIn(0,100)/200.0)
+    val quality=0.5+setup.qualityScore.coerceIn(0,100)/200.0
     direction*statusWeight*quality
    }
-   return if(scores.isEmpty())0.0 else scores.average().coerceIn(-1.0,1.0)
+   return if(scores.isEmpty())null else scores.average().coerceIn(-1.0,1.0)
   }
   val byName=frames.associateBy{it.timeframe}
-  val daily=byName["Daily"];val weekly=byName["Weekly"]
-  val higherNames=listOf("Monthly","Weekly","Daily")
-  val lowerNames=listOf("4 Hour","2 Hour","1 Hour","30 Min")
   fun weighted(names:List<String>):Double{
-   var total=0.0;var weight=0.0
-   names.forEach{name->val f=byName[name]?:return@forEach;if(f.error!=null)return@forEach;val w=weights[name]?:1.0;total+=frameScore(f)*w;weight+=w}
-   return if(weight==0.0)0.0 else total/weight
+   var total=0.0;var totalWeight=0.0
+   names.forEach{name->
+    val frame=byName[name]?:return@forEach
+    val score=frameScore(frame)?:return@forEach
+    val weight=weights[name]?:1.0
+    total+=score*weight;totalWeight+=weight
+   }
+   return if(totalWeight==0.0)0.0 else total/totalWeight
   }
-  val higher=weighted(higherNames);val lower=weighted(lowerNames)
-  val dataReady=daily?.error==null&&weekly?.error==null
+  val higher=weighted(listOf("Monthly","Weekly","Daily"))
+  val lower=weighted(listOf("4 Hour","2 Hour","1 Hour","30 Min"))
+  val all=weighted(stockInsightsTimeframes)
+  val bias=when{all>=0.12->"BULLISH";all<=-0.12->"BEARISH";else->"NEUTRAL"}
+  val dailyScore=byName["Daily"]?.let{frameScore(it)}
+  val weeklyScore=byName["Weekly"]?.let{frameScore(it)}
+  val oneHour=byName["1 Hour"]?.let{frameScore(it)}
+  val fourHour=byName["4 Hour"]?.let{frameScore(it)}
+  val lowerConfirmedBull=listOf("1 Hour","4 Hour").any{name->byName[name]?.setups?.any{it.direction=="Bullish"&&it.status=="Breakout"}==true}
+  val lowerConfirmedBear=listOf("1 Hour","4 Hour").any{name->byName[name]?.setups?.any{it.direction=="Bearish"&&it.status=="Breakdown"}==true}
+  val higherNotBearish=(dailyScore==null||dailyScore>=0.0)&&(weeklyScore==null||weeklyScore>=0.0)
+  val higherNotBullish=(dailyScore==null||dailyScore<=0.0)&&(weeklyScore==null||weeklyScore<=0.0)
+  // A directional bias is descriptive. BUY/SELL requires a completed 1H/4H
+  // breakout/breakdown in the same direction; otherwise the action remains WAIT.
   val action=when{
-   !dataReady->"WAIT"
-   higher>=0.20&&lower>=0.12&&frameScore(daily!!)>0.0&&frameScore(weekly!!)>=0.0->"BUY"
-   higher<=-0.20&&lower<=-0.12&&frameScore(daily!!)<0.0&&frameScore(weekly!!)<=0.0->"SELL"
+   bias=="BULLISH"&&lowerConfirmedBull&&higherNotBearish->"BUY"
+   bias=="BEARISH"&&lowerConfirmedBear&&higherNotBullish->"SELL"
    else->"WAIT"
   }
-  val title=when(action){"BUY"->"Bullish alignment";"SELL"->"Bearish alignment";else->"Timeframe conflict / confirmation pending"}
+  val title=when(bias){"BULLISH"->"Bullish market bias";"BEARISH"->"Bearish market bias";else->"Neutral / mixed market bias"}
   val explanation=when{
-   !dataReady->"Daily and Weekly data are required for a directional verdict. Missing data is not treated as neutral."
-   action=="BUY"->"Monthly, Weekly and Daily bias is bullish, with supporting lower-timeframe momentum."
-   action=="SELL"->"Monthly, Weekly and Daily bias is bearish, with supporting lower-timeframe momentum."
-   higher>0.10&&lower<0.0->"Higher timeframes lean bullish, but lower-timeframe momentum is bearish. This may be a pullback within the larger uptrend."
-   higher< -0.10&&lower>0.0->"Higher timeframes lean bearish, but lower-timeframe momentum is bullish. This may be a countertrend rally within the larger downtrend."
-   else->"The available timeframe signals are mixed or too weak for a directional verdict."
+   bias=="BULLISH"->"Directional patterns across the available timeframes lean bullish. Timeframes without directional patterns and neutral candlesticks are excluded from this assessment."
+   bias=="BEARISH"->"Directional patterns across the available timeframes lean bearish. Timeframes without directional patterns and neutral candlesticks are excluded from this assessment."
+   else->"The populated directional signals are balanced or too weak to establish a reliable market bias. Neutral observations and empty timeframes are not counted as votes."
   }
   val entryPlan=when{
-   !dataReady->"ENTRY: No trade plan yet. First obtain valid Daily and Weekly data; do not infer a direction from incomplete timeframes."
-   action=="BUY"->"ENTRY: Prefer a pullback toward a support / breakout-retest area, then wait for a completed 1H or 4H bullish candle close or bullish pattern confirmation. Enter only if the stop can sit below the recent swing low / invalidation level and the reward-to-risk is acceptable."
-   action=="SELL"->"ENTRY: Prefer a bounce toward resistance / breakdown-retest area, then wait for a completed 1H or 4H bearish candle close or bearish pattern confirmation. Enter only if the stop can sit above the recent swing high / invalidation level and the reward-to-risk is acceptable."
-   higher>0.10&&lower<0.0->"ENTRY: Do not buy while 1H / 4H momentum is still bearish. Wait for the pullback to stop, then require a completed 1H bullish breakout or bullish retest confirmation. A more conservative entry waits for Daily to remain bullish at its close. If price instead breaks the higher-timeframe support, cancel the long idea. Countertrend shorts are not preferred."
-   higher< -0.10&&lower>0.0->"ENTRY: Do not chase the 1H / 4H rally with a fresh long. Wait for the rally to fail at resistance and for a completed 1H bearish breakdown / rejection confirmation; a 4H bearish confirmation is stronger. If Daily closes back above its broken resistance and holds it on a retest, cancel the short idea. Countertrend longs are higher risk."
-   else->"ENTRY: Stand aside until a clear structure forms. Wait for at least one completed 1H / 4H candle close in the intended direction, ideally supported by a retest, while Daily / Weekly bias does not directly oppose the trade. Define invalidation first; skip the setup if reward-to-risk is poor."
+   action=="BUY"->"TRADE ACTION: BUY setup confirmed by a completed 1H / 4H bullish breakout, with higher-timeframe bias not opposing it. Check the indicative entry zone, invalidation and reward-to-risk before entry."
+   action=="SELL"->"TRADE ACTION: SELL setup confirmed by a completed 1H / 4H bearish breakdown, with higher-timeframe bias not opposing it. Check the indicative entry zone, invalidation and reward-to-risk before entry."
+   bias=="BEARISH"->"TRADE ACTION: WAIT FOR ENTRY. The broader pattern bias is bearish, but there is no completed 1H / 4H bearish breakdown confirmation yet. Prefer a resistance retest followed by a completed bearish candle; do not short solely because most timeframes are bearish."
+   bias=="BULLISH"->"TRADE ACTION: WAIT FOR ENTRY. The broader pattern bias is bullish, but there is no completed 1H / 4H bullish breakout confirmation yet. Prefer a support / breakout retest followed by a completed bullish candle; do not buy solely because most timeframes are bullish."
+   else->"TRADE ACTION: WAIT. Signals are mixed or weak. Wait for a clear directional structure and a completed 1H / 4H candle confirmation; define invalidation before considering a trade."
   }
-  return InsightsVerdict(action,title,explanation,entryPlan,higher,lower)
+  return InsightsVerdict(bias,action,title,explanation,entryPlan,higher,lower)
  }
  private data class AtrSwingPoint(val index:Int,val price:Double,val isHigh:Boolean,val atr:Double)
  private fun atrBasedPatternSwings(rows:List<org.json.JSONArray>,lookback:Int=80):List<AtrSwingPoint>{
@@ -3939,13 +3949,13 @@ private fun homeStockSearch(){
    val bull=insightsFrames.sumOf{it.setups.count{s->s.direction=="Bullish"&&s.status!="Negated"}}
    val bear=insightsFrames.sumOf{it.setups.count{s->s.direction=="Bearish"&&s.status!="Negated"}}
    val verdict=stockInsightsVerdict(insightsFrames)
-   val verdictColor=when(verdict.action){"BUY"->positive();"SELL"->negative();else->accent}
+   val verdictColor=when(verdict.bias){"BULLISH"->positive();"BEARISH"->negative();else->accent}
    val verdictCard=LinearLayout(this).apply{orientation=1;setPadding(dp(13),dp(12),dp(13),dp(12));background=glassPanel(panel(),14)}
-   verdictCard.addView(txt("OVERALL TRADING VERDICT",9f,muted(),true))
-   verdictCard.addView(txt(verdict.action+" · "+verdict.title,17f,verdictColor,true).apply{setPadding(0,dp(4),0,dp(5))})
+   verdictCard.addView(txt("OVERALL MARKET BIAS",9f,muted(),true))
+   verdictCard.addView(txt(verdict.title,17f,verdictColor,true).apply{setPadding(0,dp(4),0,dp(5))})
    verdictCard.addView(txt(verdict.explanation,10f,ink()))
    verdictCard.addView(txt(verdict.entryPlan,10f,ink()).apply{setPadding(0,dp(9),0,dp(2))})
-   val entryDirection=if(verdict.action=="BUY")"Bullish" else if(verdict.action=="SELL")"Bearish" else ""
+   val entryDirection=if(verdict.bias=="BULLISH")"Bullish" else if(verdict.bias=="BEARISH")"Bearish" else ""
    val entryCandidate=if(entryDirection.isNotBlank())insightsFrames.filter{it.timeframe=="1 Hour"||it.timeframe=="4 Hour"}.flatMap{frame->
     frame.setups.filter{it.direction==entryDirection&&it.status!="Negated"&&it.neckline>0.0&&it.atr>0.0&&it.invalidationLevel>0.0&&it.target>0.0}
    }.maxByOrNull{it.qualityScore} else null
@@ -3958,10 +3968,10 @@ private fun homeStockSearch(){
     val reward=if(entryDirection=="Bullish")target-mid else mid-target
     if(zoneLow>0&&risk>0&&reward>0&&target>0){
      val rr=reward/risk
-     verdictCard.addView(txt("INDICATIVE ENTRY ZONE · "+entryCandidate.pattern,9f,muted(),true).apply{setPadding(0,dp(10),0,dp(3))})
+     verdictCard.addView(txt("POTENTIAL ENTRY ZONE · "+entryCandidate.pattern,9f,muted(),true).apply{setPadding(0,dp(10),0,dp(3))})
      verdictCard.addView(txt(money(zoneLow)+" – "+money(zoneHigh),15f,verdictColor,true))
-     verdictCard.addView(txt("Trigger: wait for completed "+(if(entryCandidate.status.startsWith("Ready"))"1H / 4H confirmation" else "1H / 4H candle confirmation")+" · Stop: "+money(stop)+" · Indicative target: "+money(target)+" · R:R "+String.format(Locale.US,"%.2f",rr)+"R",9f,ink()))
-     verdictCard.addView(txt("Estimated from the selected pattern boundary and ATR; not a live order price. Skip if price has moved away from this zone or the setup is invalidated.",8f,muted()).apply{setPadding(0,dp(3),0,0)})
+     verdictCard.addView(txt("Trigger: wait for completed "+(if(entryDirection=="Bullish")"bullish" else "bearish")+" 1H / 4H confirmation"+" · Stop: "+money(stop)+" · Indicative target: "+money(target)+" · R:R "+String.format(Locale.US,"%.2f",rr)+"R",9f,ink()))
+     verdictCard.addView(txt("Estimated from the selected pattern boundary and ATR; this is a watch zone, not an active signal or live order price. Wait for the confirmation stated above.",8f,muted()).apply{setPadding(0,dp(3),0,0)})
     }else verdictCard.addView(txt("INDICATIVE ENTRY: No reliable price zone from the current 1H / 4H patterns. Wait for confirmation.",9f,muted()).apply{setPadding(0,dp(9),0,0)})
    }else if(entryDirection.isNotBlank()){
     verdictCard.addView(txt("INDICATIVE ENTRY: No reliable 1H / 4H pattern level is available. Wait for confirmation; no price will be guessed.",9f,muted()).apply{setPadding(0,dp(9),0,0)})
