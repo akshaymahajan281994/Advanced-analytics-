@@ -150,10 +150,12 @@ internal object StockIntelligence {
         confirmationNeedEma50:Boolean,confirmationNeedEma200:Boolean
     ):HorizonResult{
         val reasons=mutableListOf<String>()
-        val pReady=frameReady(primary,primaryMinCandles,primaryNeedEma50,primaryNeedEma200)
-        val cReady=frameReady(confirmation,confirmationMinCandles,confirmationNeedEma50,confirmationNeedEma200)
-        if(!pReady)reasons+="Insufficient ${primary.label} history or EMA data (at least ${primaryMinCandles} completed candles required)"
-        if(!cReady)reasons+="Insufficient ${confirmation.label} confirmation history or EMA data (at least ${confirmationMinCandles} completed candles required)"
+        val pRequired=if(primaryNeedEma200)max(primaryMinCandles,250) else primaryMinCandles
+        val cRequired=if(confirmationNeedEma200)max(confirmationMinCandles,250) else confirmationMinCandles
+        val pReady=frameReady(primary,pRequired,primaryNeedEma50,primaryNeedEma200)
+        val cReady=frameReady(confirmation,cRequired,confirmationNeedEma50,confirmationNeedEma200)
+        if(!pReady)reasons+="Insufficient ${primary.label} history or EMA data (at least ${pRequired} completed candles required)"
+        if(!cReady)reasons+="Insufficient ${confirmation.label} confirmation history or EMA data (at least ${cRequired} completed candles required)"
         val direction=if(pReady)frameDirection(primary,primaryNeedEma50,primaryNeedEma200) else "MIXED"
         val confirmDirection=if(cReady)frameDirection(confirmation,confirmationNeedEma50,confirmationNeedEma200) else "MIXED"
         if(direction=="MIXED")reasons+="Primary ${primary.label} trend is mixed or unavailable"
