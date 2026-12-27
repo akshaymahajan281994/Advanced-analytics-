@@ -3903,44 +3903,63 @@ private fun homeStockSearch(){
      dialog.dismiss();render("Stock Insights")
     }.setNegativeButton("Cancel",null).show()
   }
-  private fun chooseInsightsStock(){
+  private fun stockInsightsCoverage():Triple<Int,Int,Boolean>{
+   val raw=prefs.getString("universe_instruments_"+insightsUniverse,null)
+   if(raw.isNullOrBlank())return Triple(0,0,false)
+   val loaded=runCatching{
+    val a=org.json.JSONArray(raw)
+    (0 until a.length()).mapNotNull{i->a.optJSONObject(i)?.let{o->
+     val symbol=o.optString("symbol").trim();val key=o.optString("instrument_key").trim()
+     if(symbol.isNotBlank()&&key.isNotBlank()&&!symbol.contains("ETF",true)&&!symbol.endsWith("BEES",true))symbol.uppercase(Locale.US) else null
+    }}.distinct().size
+   }.getOrDefault(0)
+   val expected=when(insightsUniverse){
+    "NIFTY50"->50;"NIFTY_NEXT50"->50;"NIFTY100"->100;"NIFTY200"->200;"NIFTY500"->500
+    "MIDCAP50"->50;"MIDCAP100"->100;"OTHER_MIDCAP"->150;"SMALLCAP50"->50;"SMALLCAP100"->100;"OTHER_SMALLCAP"->250
+    "MIDSMALL400"->400;"MID_SELECT"->25;"LARGEMID250"->250;"MICROCAP250"->250
+    else->loaded
+   }
+   return Triple(loaded,expected.coerceAtLeast(loaded),true)
+  }
+  private fun stockInsightsCoverageView(){
+   val (loaded,total,available)=stockInsightsCoverage()
+   val pct=if(total>0)(loaded*100/total).coerceIn(0,100) else 0
+   val complete=available&&loaded>=total&&total>0
+   val panel=LinearLayout(this).apply{orientation=1;setPadding(dp(12),dp(9),dp(12),dp(9));background=glassPanel(panel(),12)}
+   val row=LinearLayout(this).apply{gravity=Gravity.CENTER_VERTICAL}
+   row.addView(txt("STOCKS LOADED",9f,muted(),true),LinearLayout.LayoutParams(0,-2,1f))
+   row.addView(txt(if(!available)"Not loaded" else if(complete)"Complete" else "Incomplete",10f,if(complete)positive() else if(available)accent else muted(),true))
+   panel.addView(row)
+   panel.addView(txt(if(!available)"0 / $total · Instrument list not downloaded" else "$loaded / $total",20f,ink(),true).apply{setPadding(0,dp(4),0,dp(2))})
+   panel.addView(txt(if(!available)"Load the selected index constituents to see coverage." else "$pct% of expected constituents available",9f,muted()))
+   val track=View(this).apply{background=GradientDrawable().apply{setColor(paletteColors().divider);cornerRadius=dp(5).toFloat()}}
+   val fill=View(this).apply{background=GradientDrawable().apply{setColor(if(complete)positive() else accent);cornerRadius=dp(5).toFloat()}}
+   val frame=FrameLayout(this).apply{addView(track,FrameLayout.LayoutParams(-1,dp(6)));addView(fill,FrameLayout.LayoutParams(0,dp(6)))}
+   frame.post{val width=(frame.width*pct/100f).toInt();fill.layoutParams=FrameLayout.LayoutParams(width,dp(6))}
+   panel.addView(frame,LinearLayout.LayoutParams(-1,dp(6)).apply{topMargin=dp(7)})
+   content.addView(panel,LinearLayout.LayoutParams(-1,-2).apply{bottomMargin=dp(8)})
+  }
+  private fun stockInsightsSearchField():AutoCompleteTextView{
    val all=stockInsightsUniverse(insightsUniverse)
-   if(all.isEmpty()){toast("NSE instrument list unavailable. Load an NSE universe first.");return}
-   val stockBySymbol=all.associateBy{it.symbol}
-   val box=LinearLayout(this).apply{orientation=1;setPadding(dp(14),dp(8),dp(14),dp(4))}
-   val input=EditText(this).apply{
-    hint="Search stock symbol";isSingleLine=true;textSize=14f
-    setTextColor(ink());setHintTextColor(muted())
-    background=GradientDrawable().apply{setColor(panel());cornerRadius=dp(13).toFloat();setStroke(dp(1),paletteColors().divider)}
-    setPadding(dp(12),dp(10),dp(12),dp(10))
-    if(android.os.Build.VERSION.SDK_INT>=21){backgroundTintList=null}
+   val input=AutoCompleteTextView(this).apply{
+    hint="Type stock name or symbol";threshold=1;isSingleLine=true;textSize=15f
+    setTextColor(ink());setHintTextColor(muted());setDropDownBackgroundDrawable(GradientDrawable().apply{setColor(panel());cornerRadius=dp(12).toFloat();setStroke(dp(1),paletteColors().divider)})
+    background=GradientDrawable().apply{setColor(panel());cornerRadius=dp(14).toFloat();setStroke(dp(1),paletteColors().divider)}
+    setPadding(dp(14),dp(12),dp(14),dp(12));dropDownHeight=dp(280);setDropDownVerticalOffset(dp(5))
    }
-   val list=ListView(this).apply{setBackgroundColor(panel());divider=GradientDrawable().apply{setColor(paletteColors().divider);setSize(1,dp(1))};dividerHeight=dp(1)}
-   val adapter=object:ArrayAdapter<String>(this,android.R.layout.simple_list_item_1,all.map{it.symbol}.take(100)){
-    override fun getView(position:Int,convertView:View?,parent:android.view.ViewGroup):View{
-     val row=super.getView(position,convertView,parent) as TextView
-     row.setTextColor(ink());row.textSize=15f;row.setPadding(dp(14),dp(13),dp(10),dp(13));row.setBackgroundColor(panel())
-     return row
+   val names=all.map{it.symbol}.distinct().sorted()
+   input.setAdapter(object: ArrayAdapter<String>(this,android.R.layout.simple_dropdown_item_1line,names){
+    override fun getView(position:Int,convertView:View?,parent:android.view.ViewGroup):View=super.getView(position,convertView,parent).apply{
+     if(this is TextView){setTextColor(ink());textSize=14f;setPadding(dp(14),dp(12),dp(10),dp(12));setBackgroundColor(panel())}
     }
-   }
-   list.adapter=adapter
-   input.addTextChangedListener(object:TextWatcher{
-    override fun beforeTextChanged(s:CharSequence?,start:Int,count:Int,after:Int){}
-    override fun onTextChanged(s:CharSequence?,start:Int,before:Int,count:Int){adapter.filter.filter(s?.toString()?.trim().orEmpty())}
-    override fun afterTextChanged(s:Editable?){}
    })
-   box.addView(input);box.addView(list,LinearLayout.LayoutParams(-1,dp(340)))
-   val dialog=themedDialog().setTitle("Search NSE stock").setView(box).setNegativeButton("Cancel",null).create()
-   list.setOnItemClickListener{_,_,position,_->
-    val symbol=adapter.getItem(position)?:return@setOnItemClickListener
-    val selected=stockBySymbol[symbol]?:return@setOnItemClickListener
-    insightsStock=selected;insightsFrames=emptyList();insightsStatus="Selected "+selected.symbol
-    dialog.dismiss();render("Stock Insights")
+   input.setOnItemClickListener{_,_,position,_->
+    val symbol=input.adapter.getItem(position).toString()
+    val chosen=all.firstOrNull{it.symbol.equals(symbol,true)}?:return@setOnItemClickListener
+    insightsStock=chosen;insightsFrames=emptyList();insightsQuoteUpdatedAt=0L;insightsStatus="Selected "+chosen.symbol
+    input.setText(chosen.symbol,false);render("Stock Insights")
    }
-   dialog.setOnShowListener{
-    dialog.window?.setSoftInputMode(android.view.WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE)
-   }
-   dialog.show()
+   input
   }
   private fun stockInsightsPage(){
    heading("Stock Insights","Analyse one NSE stock across seven timeframes")
@@ -3948,70 +3967,21 @@ private fun homeStockSearch(){
    universeBar.addView(txt("INDEX / UNIVERSE",9f,muted(),true),LinearLayout.LayoutParams(0,-2,1f))
    universeBar.addView(btn(universeLabelFor(insightsUniverse),false){chooseInsightsUniverse()})
    content.addView(universeBar,LinearLayout.LayoutParams(-1,-2).apply{bottomMargin=dp(8)})
+   stockInsightsCoverageView()
    val stock=insightsStock
-   val bar=LinearLayout(this).apply{orientation=0;gravity=Gravity.CENTER_VERTICAL;setPadding(dp(12),dp(11),dp(9),dp(11));background=glassPanel(panel(),13)}
-   bar.addView(txt(stock?.symbol?:"Select an NSE stock",15f,ink(),true),LinearLayout.LayoutParams(0,-2,1f))
-   bar.addView(btn(if(stock==null)"Search" else "Change",false){chooseInsightsStock()})
-   content.addView(bar,LinearLayout.LayoutParams(-1,-2).apply{bottomMargin=dp(8)})
-   if(stock==null){card("Stock-level intelligence","Search for a stock to scan chart patterns, confirmed breakouts, developing structures and candlestick signals across 30 Min, 1 Hour, 2 Hour, 4 Hour, Daily, Weekly and Monthly.");return}
+   if(stock==null){
+    content.addView(stockInsightsSearchField(),LinearLayout.LayoutParams(-1,dp(52)).apply{bottomMargin=dp(8)})
+    return
+   }
+   val selectedBar=LinearLayout(this).apply{orientation=0;gravity=Gravity.CENTER_VERTICAL;setPadding(dp(12),dp(11),dp(9),dp(11));background=glassPanel(panel(),13)}
+   selectedBar.addView(txt(stock.symbol,15f,ink(),true),LinearLayout.LayoutParams(0,-2,1f))
+   selectedBar.addView(btn("Change",false){insightsStock=null;insightsFrames=emptyList();render("Stock Insights")})
+   content.addView(selectedBar,LinearLayout.LayoutParams(-1,-2).apply{bottomMargin=dp(8)})
    content.addView(btn(if(insightsLoading)"Scanning…" else "↻  Analyse all timeframes",true){if(!insightsLoading)startStockInsightsScan(stock)})
    card("Analysis status",insightsStatus)
    val quoteTime=if(insightsQuoteUpdatedAt>0L)java.time.Instant.ofEpochMilli(insightsQuoteUpdatedAt).atZone(java.time.ZoneId.of("Asia/Kolkata")).format(java.time.format.DateTimeFormatter.ofPattern("dd MMM, HH:mm:ss")) else "not refreshed yet"
    content.addView(txt(if(stock.ltp>0.0)"Live LTP "+money(stock.ltp)+" · quote "+quoteTime else "Latest completed close "+money(stock.close)+" · quote "+quoteTime,9f,muted()).apply{setPadding(0,dp(2),0,dp(6))})
    if(insightsFrames.isEmpty())return
-   val bull=insightsFrames.sumOf{it.setups.count{s->s.direction=="Bullish"&&s.status!="Negated"}}
-   val bear=insightsFrames.sumOf{it.setups.count{s->s.direction=="Bearish"&&s.status!="Negated"}}
-   val verdict=stockInsightsVerdict(insightsFrames)
-   val verdictColor=when(verdict.bias){"BULLISH"->positive();"BEARISH"->negative();else->accent}
-   val verdictCard=LinearLayout(this).apply{orientation=1;setPadding(dp(13),dp(12),dp(13),dp(12));background=glassPanel(panel(),14)}
-   verdictCard.addView(txt("OVERALL MARKET BIAS",9f,muted(),true))
-   verdictCard.addView(txt(verdict.title,17f,verdictColor,true).apply{setPadding(0,dp(4),0,dp(5))})
-   verdictCard.addView(txt(verdict.explanation,10f,ink()))
-   verdictCard.addView(txt(verdict.entryPlan,10f,ink()).apply{setPadding(0,dp(9),0,dp(2))})
-   val entryDirection=if(verdict.bias=="BULLISH")"Bullish" else if(verdict.bias=="BEARISH")"Bearish" else ""
-   val entryCandidate=if(entryDirection.isNotBlank())insightsFrames.filter{it.timeframe=="1 Hour"||it.timeframe=="4 Hour"}.flatMap{frame->
-    frame.setups.filter{it.direction==entryDirection&&it.status!="Negated"&&it.neckline>0.0&&it.atr>0.0&&it.invalidationLevel>0.0&&it.target>0.0}
-   }.maxByOrNull{it.qualityScore} else null
-   if(entryCandidate!=null){
-    val mid=entryCandidate.neckline
-    val halfZone=entryCandidate.atr*0.20
-    val zoneLow=mid-halfZone;val zoneHigh=mid+halfZone
-    val stop=entryCandidate.invalidationLevel;val target=entryCandidate.target
-    val risk=if(entryDirection=="Bullish")mid-stop else stop-mid
-    val reward=if(entryDirection=="Bullish")target-mid else mid-target
-    if(zoneLow>0&&risk>0&&reward>0&&target>0){
-     val rr=reward/risk
-     verdictCard.addView(txt("POTENTIAL ENTRY ZONE · "+entryCandidate.pattern,9f,muted(),true).apply{setPadding(0,dp(10),0,dp(3))})
-     verdictCard.addView(txt(money(zoneLow)+" – "+money(zoneHigh),15f,verdictColor,true))
-     verdictCard.addView(txt("Trigger: wait for completed "+(if(entryDirection=="Bullish")"bullish" else "bearish")+" 1H / 4H confirmation"+" · Stop: "+money(stop)+" · Indicative target: "+money(target)+" · R:R "+String.format(Locale.US,"%.2f",rr)+"R",9f,ink()))
-     verdictCard.addView(txt("Estimated from the selected pattern boundary and ATR; this is a watch zone, not an active signal or live order price. Wait for the confirmation stated above.",8f,muted()).apply{setPadding(0,dp(3),0,0)})
-    }else verdictCard.addView(txt("INDICATIVE ENTRY: No reliable price zone from the current 1H / 4H patterns. Wait for confirmation.",9f,muted()).apply{setPadding(0,dp(9),0,0)})
-   }else if(entryDirection.isNotBlank()){
-    verdictCard.addView(txt("INDICATIVE ENTRY: No reliable 1H / 4H pattern level is available. Wait for confirmation; no price will be guessed.",9f,muted()).apply{setPadding(0,dp(9),0,0)})
-   }
-   verdictCard.addView(txt("Higher-timeframe bias: "+String.format(Locale.US,"%+.2f",verdict.higherScore)+" · Entry-timeframe momentum: "+String.format(Locale.US,"%+.2f",verdict.lowerScore),9f,muted()).apply{setPadding(0,dp(7),0,dp(2))})
-   verdictCard.addView(txt("Pattern observations · Bullish "+bull+" · Bearish "+bear+" · "+insightsFrames.count{it.error==null}+"/7 timeframes analysed",9f,muted()))
-   content.addView(verdictCard,LinearLayout.LayoutParams(-1,-2).apply{topMargin=dp(8);bottomMargin=dp(12)})
-   heading("Patterns by timeframe","Tap a pattern to open its chart and simulations.")
-   insightsFrames.forEach{f->
-    val section=LinearLayout(this).apply{orientation=1;setPadding(dp(11),dp(9),dp(11),dp(9));background=glassPanel(panel(),12)}
-    section.addView(txt(f.timeframe+" · "+(f.error?:f.trend),12f,if(f.trend=="Bullish")positive() else if(f.trend=="Bearish")negative() else ink(),true))
-    if(f.error!=null)section.addView(txt(f.error,9f,negative()).apply{setPadding(0,dp(5),0,0)})
-    else{
-     val candleAsOf=if(f.asOfTimestamp>0L)java.time.Instant.ofEpochMilli(f.asOfTimestamp).atZone(java.time.ZoneId.of("Asia/Kolkata")).format(java.time.format.DateTimeFormatter.ofPattern("dd MMM yyyy, HH:mm")) else "date unavailable"
-      section.addView(txt("Completed-candle close "+money(f.close)+" · As of "+candleAsOf+" · "+f.setups.size+" patterns",9f,muted()).apply{setPadding(0,dp(4),0,dp(5))})
-     f.setups.forEach{p->
-      val item=LinearLayout(this).apply{orientation=0;gravity=Gravity.CENTER_VERTICAL;setPadding(dp(8),dp(7),dp(6),dp(7));background=shape(panel());isClickable=true;setOnClickListener{patternTimeframe=f.timeframe;openPatternChart(stock.symbol,p.pattern,p)}}
-      val col=LinearLayout(this).apply{orientation=1}
-      col.addView(txt(p.pattern,10f,ink(),true));col.addView(txt(p.direction+" · "+p.status+" · Quality "+p.qualityScore+"/100",9f,muted()))
-      if(p.target>0)col.addView(txt("Indicative target "+money(p.target)+" · Invalidation "+money(p.invalidationLevel),9f,accent))
-      item.addView(col,LinearLayout.LayoutParams(0,-2,1f));item.addView(txt("CHART ›",8f,accent,true));section.addView(item,LinearLayout.LayoutParams(-1,-2).apply{topMargin=dp(4)})
-     }
-     if(f.setups.isEmpty())section.addView(txt("No patterns detected in completed candles.",9f,muted()))
-    }
-    content.addView(section,LinearLayout.LayoutParams(-1,-2).apply{bottomMargin=dp(7)})
-   }
-  }
   private fun refreshStockInsightsQuote(){
   if(page!="Stock Insights"||insightsLoading)return
   val current=insightsStock?:return
