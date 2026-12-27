@@ -133,8 +133,8 @@ class StockIntelligenceTest {
         assertEquals(0, result.sampleSize)
     }
 
-    private fun horizonFrame(label:String,signal:String="Bullish",candles:Int=250,adx:Double=28.0,rv:Double=1.8,setup:Boolean=true,ema20:Double=110.0,ema50:Double=105.0,ema200:Double=100.0)=
-        StockIntelligence.HorizonFrame(label,signal,candles,115.0,ema20,ema50,ema200,adx,rv,setup,false)
+    private fun horizonFrame(label:String,signal:String="Bullish",candles:Int=250,adx:Double=28.0,rv:Double=1.8,setup:Boolean=true,ema20:Double=110.0,ema50:Double=105.0,ema200:Double=100.0,close:Double=115.0)=
+        StockIntelligence.HorizonFrame(label,signal,candles,close,ema20,ema50,ema200,adx,rv,setup,false)
 
     @Test fun intradayUsesPrimarySetupAndSeparateConfirmationRatherThanAveraging() {
         val result=StockIntelligence.assessIntraday(
@@ -237,7 +237,7 @@ class StockIntelligenceTest {
         val result = StockIntelligence.assessIntraday(
             horizonFrame("30 Min"),
             horizonFrame("1 Hour"),
-            horizonFrame("2 Hour", ema20=90.0, ema50=95.0, ema200=100.0),
+            horizonFrame("2 Hour", ema20=90.0, ema50=95.0, ema200=100.0, close=80.0),
             horizonFrame("4 Hour")
         )
         assertTrue(result.warnings.any { it.contains("context conflicts") })
