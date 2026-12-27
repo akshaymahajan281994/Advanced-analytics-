@@ -106,6 +106,7 @@ class MainActivity:Activity(){
  private var insightsLoading=false
  private var insightsRefreshTask:Runnable?=null
  private var insightsStatus="Search for an NSE stock to begin."
+ private var insightsBiasFilter="All"
  private var insightsReturnPage="Stock Insights"
  private var source="Upstox API"
  private var page="Home"
@@ -3977,7 +3978,70 @@ private fun homeStockSearch(){
    }
    if(all.size>shown.size)content.addView(txt("Showing first "+shown.size+" stocks. Use search above to find any of the "+all.size+".",9f,muted()).apply{setPadding(dp(2),dp(4),dp(2),dp(8))})
   }
-  private fun stockInsightsPage(){
+  private fun stockInsightsDashboard(){
+  val universe=stockInsightsUniverse(insightsUniverse)
+  val result=runCatching{org.json.JSONArray(prefs.getString("scan_results_"+insightsUniverse+"_days","[]")?:"[]")}.getOrDefault(org.json.JSONArray())
+  val scanned=linkedMapOf<String,Stock>()
+  for(i in 0 until result.length()){
+   val o=result.optJSONObject(i)?:continue;val symbol=o.optString("symbol").uppercase(Locale.US);if(symbol.isBlank())continue
+   scanned[symbol]=Stock(symbol,o.optDouble("close"),o.optDouble("ema20"),o.optDouble("ema50"),o.optDouble("ema200"),o.optString("signal","Mixed"),o.optBoolean("golden"),o.optBoolean("death"),o.optDouble("volume"),o.optDouble("average_volume_20"),o.optDouble("relative_volume"),o.optInt("candle_count"),o.optBoolean("ema20_available",o.optDouble("ema20")>0),o.optBoolean("ema50_available",o.optDouble("ema50")>0),o.optBoolean("ema200_available",o.optDouble("ema200")>0),o.optDouble("open"),o.optDouble("high"),o.optDouble("low"),o.optDouble("resistance_20"),o.optBoolean("breakout"),o.optBoolean("breakout_confirmed"),o.optString("instrument_key"),o.optDouble("ltp"),o.optDouble("change_pct"),o.optBoolean("breakdown_confirmed"))
+  }
+  val all=universe.map{scanned[it.symbol.uppercase(Locale.US)]?:it}
+  fun bias(s:Stock):String{if(!s.ema20Available||!s.ema50Available||!s.ema200Available||s.close<=0||s.e20<=0||s.e50<=0||s.e200<=0)return "PENDING";val b=trendBias(s).first;return when{b.startsWith("BULLISH")||b=="GOLDEN CROSS"->"BULLISH";b.startsWith("BEARISH")||b=="DEATH CROSS"->"BEARISH";b=="MIXED"->"MIXED / NEUTRAL";else->"PENDING"}}
+  val data=all.map{it to bias(it)}
+  val bull=data.count{it.second=="BULLISH"};val bear=data.count{it.second=="BEARISH"};val mixed=data.count{it.second=="MIXED / NEUTRAL"};val pending=data.count{it.second=="PENDING"};val done=all.size-pending
+  val status=prefs.getString("scan_status_"+insightsUniverse+"_days","")?:"";val completed=prefs.getLong(scanKey("scan_completed_at","days",insightsUniverse),0L)
+  val active=completed==0L&&(status.contains("queued",true)||status.contains("loading",true)||status.contains("preparing",true)||status.contains("scanning",true)||status.contains("batch",true)||status.startsWith("Starting",true)||prefs.getLong(scanKey("scan_started_at","days",insightsUniverse),0L)>0L)
+  val hero=LinearLayout(this).apply{orientation=1;setPadding(dp(12),dp(11),dp(12),dp(11));background=glassPanel(panel(),14)}
+  val top=LinearLayout(this).apply{gravity=Gravity.CENTER_VERTICAL}
+  top.addView(txt("MARKET-WIDE BIAS",9f,muted(),true),LinearLayout.LayoutParams(0,-2,1f));top.addView(txt(if(active)"ANALYSING" else if(completed>0)"UPDATED" else "AWAITING SCAN",9f,accent,true))
+  hero.addView(top);hero.addView(txt(done.toString()+" / "+all.size+" stocks analysed",16f,ink(),true).apply{setPadding(0,dp(5),0,dp(2))})
+  hero.addView(txt(if(active)"Background scan running · "+pending+" pending" else if(completed>0)"Scan complete · "+pending+" pending / unavailable" else "Load stocks to start automatic analysis",9f,muted()))
+  val track=View(this).apply{background=GradientDrawable().apply{setColor(paletteColors().divider);cornerRadius=dp(5).toFloat()}}
+  val fill=View(this).apply{background=GradientDrawable().apply{setColor(positive());cornerRadius=dp(5).toFloat()}}
+  val bar=FrameLayout(this).apply{addView(track,FrameLayout.LayoutParams(-1,dp(6)));addView(fill,FrameLayout.LayoutParams(0,dp(6)))}
+  bar.post{fill.layoutParams=FrameLayout.LayoutParams((bar.width*(if(all.isEmpty())0 else done*100/all.size)/100f).toInt(),dp(6))}
+  hero.addView(bar,LinearLayout.LayoutParams(-1,dp(6)).apply{topMargin=dp(8);bottomMargin=dp(9)})
+  val metrics=LinearLayout(this).apply{gravity=Gravity.CENTER}
+  fun metric(label:String,n:Int,color:Int){val v=LinearLayout(this).apply{orientation=1;gravity=Gravity.CENTER};v.addView(txt(n.toString(),15f,color,true));v.addView(txt(label,8f,muted(),true));metrics.addView(v,LinearLayout.LayoutParams(0,-2,1f))}
+  metric("BULLISH",bull,positive());metric("BEARISH",bear,negative());metric("MIXED",mixed,muted());metric("PENDING",pending,accent);hero.addView(metrics)
+  content.addView(hero,LinearLayout.LayoutParams(-1,-2).apply{bottomMargin=dp(8)})
+  val analyseButton=btn(if(active)"Analysis running…" else if(completed>0)"↻  Analyse & update all stocks" else "Analyse all stocks",true){
+   if(!active){
+    if(TokenVault.read(this).isNullOrBlank()){toast("Connect Upstox first.");render("Settings")}
+    else{
+     prefs.edit().putLong(scanKey("scan_started_at","days",insightsUniverse),System.currentTimeMillis())
+      .putLong(scanKey("scan_completed_at","days",insightsUniverse),0L)
+      .putInt(scanKey("scan_offset","days",insightsUniverse),0)
+      .putString(scanKey("scan_status","days",insightsUniverse),"Stock Insights analysis queued").apply()
+     NseScanScheduler.start(this,insightsUniverse,"days",true)
+     toast("Automatic analysis started for "+universeLabelFor(insightsUniverse))
+     render("Stock Insights")
+    }
+   }
+  }
+  analyseButton.isEnabled=!active
+  content.addView(analyseButton,LinearLayout.LayoutParams(-1,dp(43)).apply{bottomMargin=dp(8)})
+  val search=EditText(this).apply{hint="Search stock name or symbol";isSingleLine=true;textSize=13f;setTextColor(ink());setHintTextColor(muted());inputType=InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_CAP_CHARACTERS;setPadding(dp(13),dp(9),dp(13),dp(9));background=GradientDrawable().apply{setColor(panel());cornerRadius=dp(13).toFloat();setStroke(dp(1),paletteColors().divider)}}
+  content.addView(search,LinearLayout.LayoutParams(-1,dp(45)).apply{bottomMargin=dp(7)})
+  val chips=LinearLayout(this).apply{gravity=Gravity.CENTER_VERTICAL}
+  listOf("All","Bullish","Bearish","Mixed / Neutral","Pending").forEach{v->chips.addView(outlinedFilterChip(v,insightsBiasFilter){insightsBiasFilter=v;render("Stock Insights")},LinearLayout.LayoutParams(-2,dp(32)).apply{marginEnd=dp(5)})}
+  content.addView(HorizontalScrollView(this).apply{isHorizontalScrollBarEnabled=false;addView(chips)},LinearLayout.LayoutParams(-1,-2).apply{bottomMargin=dp(7)})
+  content.addView(txt("STOCK UNIVERSE",9f,muted(),true).apply{setPadding(dp(2),dp(3),0,dp(6))})
+  val list=LinearLayout(this).apply{orientation=1};content.addView(list)
+  fun showRows(q:String){list.removeAllViews();val found=data.filter{(s,b)->(insightsBiasFilter=="All"||when(insightsBiasFilter){"Bullish"->b=="BULLISH";"Bearish"->b=="BEARISH";"Mixed / Neutral"->b=="MIXED / NEUTRAL";else->b=="PENDING"})&&(q.isBlank()||s.symbol.contains(q,true))}.sortedBy{it.first.symbol}
+   if(found.isEmpty()){list.addView(txt(if(all.isEmpty())"No stocks loaded yet. Load stocks to begin." else "No stocks match this filter.",11f,muted()));return}
+   found.take(500).forEach{(s,b)->val row=LinearLayout(this).apply{gravity=Gravity.CENTER_VERTICAL;setPadding(dp(11),dp(9),dp(10),dp(9));background=glassPanel(panel(),12);isClickable=true;isFocusable=true}
+    val left=LinearLayout(this).apply{orientation=1};left.addView(txt(s.symbol,12f,ink(),true));left.addView(txt(if(s.ltp>0)"LTP "+money(s.ltp)+" · "+String.format(Locale.US,"%+.2f%%",s.changePct) else if(s.close>0)"Close "+money(s.close) else "Price pending",9f,muted()).apply{setPadding(0,dp(3),0,0)})
+    row.addView(left,LinearLayout.LayoutParams(0,-2,1f));val color=when(b){"BULLISH"->positive();"BEARISH"->negative();"MIXED / NEUTRAL"->muted();else->accent}
+    row.addView(TextView(this).apply{text=b;textSize=8f;typeface=Typeface.create("sans-serif-medium",Typeface.BOLD);setTextColor(color);gravity=Gravity.CENTER;setPadding(dp(8),dp(6),dp(8),dp(6));background=GradientDrawable().apply{setColor(Color.argb(25,Color.red(color),Color.green(color),Color.blue(color)));cornerRadius=dp(9).toFloat();setStroke(dp(1),Color.argb(80,Color.red(color),Color.green(color),Color.blue(color)))}})
+    row.setOnClickListener{insightsStock=s;insightsFrames=emptyList();insightsQuoteUpdatedAt=0L;insightsStatus="Selected "+s.symbol;render("Stock Insights");startStockInsightsScan(s)}
+    list.addView(row,LinearLayout.LayoutParams(-1,-2).apply{bottomMargin=dp(5)})
+   }
+  }
+  showRows("");search.addTextChangedListener(object:TextWatcher{override fun beforeTextChanged(s:CharSequence?,start:Int,count:Int,after:Int){};override fun onTextChanged(s:CharSequence?,start:Int,before:Int,count:Int){showRows(s?.toString()?.trim().orEmpty())};override fun afterTextChanged(s:android.text.Editable?){}})
+ }
+ private fun stockInsightsPage(){
    heading("Stock Insights","Analyse one NSE stock across seven timeframes")
    val universeBar=LinearLayout(this).apply{orientation=0;gravity=Gravity.CENTER_VERTICAL;setPadding(dp(11),dp(7),dp(9),dp(7));background=glassPanel(panel(),12)}
    universeBar.addView(txt("INDEX / UNIVERSE",9f,muted(),true),LinearLayout.LayoutParams(0,-2,1f))
@@ -3986,20 +4050,12 @@ private fun homeStockSearch(){
    stockInsightsCoverageView()
    val stock=insightsStock
    if(stock==null){
-    content.addView(stockInsightsSearchField(),LinearLayout.LayoutParams(-1,dp(52)).apply{bottomMargin=dp(8)})
-    stockInsightsListView()
-    val currentStatus=prefs.getString("scan_status_"+insightsUniverse+"_days","")?:""
-    val stillBusy=stockInsightsUniverse(insightsUniverse).isEmpty()&&(currentStatus.contains("queued",true)||currentStatus.contains("loading",true)||currentStatus.contains("preparing",true)||currentStatus.startsWith("Starting",true))
-    insightsRefreshTask?.let{content.removeCallbacks(it)}
-    insightsRefreshTask=null
-    if(stillBusy){val task=Runnable{
-      insightsRefreshTask=null
-      if(page=="Stock Insights"&&insightsStock==null){
-       if(stockInsightsUniverse(insightsUniverse).isNotEmpty()){
-        if(content.findFocus() !is EditText)render("Stock Insights")
-       }else render("Stock Insights")
-      }
-     };insightsRefreshTask=task;content.postDelayed(task,1800L)}
+    stockInsightsDashboard()
+    val st=prefs.getString("scan_status_"+insightsUniverse+"_days","")?:""
+    val done=prefs.getLong(scanKey("scan_completed_at","days",insightsUniverse),0L)
+    val running=done==0L&&(st.contains("queued",true)||st.contains("loading",true)||st.contains("preparing",true)||st.contains("scanning",true)||st.contains("batch",true)||st.startsWith("Starting",true)||prefs.getLong(scanKey("scan_started_at","days",insightsUniverse),0L)>0L)
+    insightsRefreshTask?.let{content.removeCallbacks(it)};insightsRefreshTask=null
+    if(running){val task=Runnable{insightsRefreshTask=null;if(page=="Stock Insights"&&insightsStock==null&&content.findFocus() !is EditText)render("Stock Insights")};insightsRefreshTask=task;content.postDelayed(task,2500L)}
     return
    }
    val selectedBar=LinearLayout(this).apply{orientation=0;gravity=Gravity.CENTER_VERTICAL;setPadding(dp(12),dp(11),dp(9),dp(11));background=glassPanel(panel(),13)}
