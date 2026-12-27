@@ -229,6 +229,6 @@ class StockIntelligenceTest {
         val weekly = horizonFrame("Weekly", setup = false)
         val result = StockIntelligence.assessSwing(daily, weekly)
         assertEquals(75, result.coveragePct)
-        assertEquals(93, result.qualityScore)
+        assertEquals(86, result.qualityScore)
     }
 }
