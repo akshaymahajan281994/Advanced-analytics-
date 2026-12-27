@@ -31,6 +31,7 @@ import java.io.IOException
 import kotlin.concurrent.thread
 
 data class Candle(val date:String,val close:Double)
+data class StockInsightsFrame(val timeframe:String,val close:Double,val trend:String,val setups:List<PatternTradeSetup>,val error:String?=null)
 data class Stock(val symbol:String,val close:Double,val e20:Double,val e50:Double,val e200:Double,val signal:String,val golden:Boolean=false,val death:Boolean=false,val volume:Double=0.0,val averageVolume20:Double=0.0,val relativeVolume:Double=0.0,val candleCount:Int=0,val ema20Available:Boolean=true,val ema50Available:Boolean=true,val ema200Available:Boolean=true,val open:Double=0.0,val high:Double=0.0,val low:Double=0.0,val resistance20:Double=0.0,val breakout:Boolean=false,val breakoutConfirmed:Boolean=false,val instrumentKey:String="",val ltp:Double=0.0,val changePct:Double=0.0,val breakdownConfirmed:Boolean=false)
 
 private class AmbientGlowDrawable(
@@ -99,6 +100,11 @@ class MainActivity:Activity(){
  private var patternUniverse="NIFTY50"
  private var trendBiasUniverse="NIFTY50"
  private var patternSignalFilter="All signals"
+ private var insightsStock:Stock?=null
+ private var insightsFrames:List<StockInsightsFrame> = emptyList()
+ private var insightsLoading=false
+ private var insightsStatus="Search for an NSE stock to begin."
+ private var insightsReturnPage="Stock Insights"
  private var source="Upstox API"
  private var page="Home"
  private var previousPage="Home"
@@ -114,7 +120,7 @@ class MainActivity:Activity(){
  private val stocks=mutableListOf<Stock>()
  private val watch=linkedSetOf<String>()
  private val quoteHandler=android.os.Handler(android.os.Looper.getMainLooper())
- private val autoQuoteRefresh=object:Runnable{override fun run(){if(page=="Home"||page=="Scanner"||page=="Trend Bias"||page=="Details"||page=="Patterns"||page=="Pattern Analysis"){if(TokenVault.read(this@MainActivity)!=null){when(page){"Patterns"->refreshPatternLiveQuotes();"Pattern Analysis"->refreshPatternAnalysisLiveQuote();else->{val symbol=if(page=="Details")selected?.symbol else null;refreshLiveQuotes(false,symbol,false);if(page=="Home")refreshIndexQuotes(false)}}}};quoteHandler.postDelayed(this,10_000L)}}
+ private val autoQuoteRefresh=object:Runnable{override fun run(){if(page=="Home"||page=="Scanner"||page=="Trend Bias"||page=="Details"||page=="Patterns"||page=="Pattern Analysis"||page=="Stock Insights"){if(TokenVault.read(this@MainActivity)!=null){when(page){"Patterns"->refreshPatternLiveQuotes();"Pattern Analysis"->refreshPatternAnalysisLiveQuote();else->{val symbol=if(page=="Details")selected?.symbol else null;refreshLiveQuotes(false,symbol,false);if(page=="Home")refreshIndexQuotes(false)}}}};quoteHandler.postDelayed(this,10_000L)}}
  override fun onResume(){super.onResume();pulseAnimator?.start();quoteHandler.removeCallbacks(autoQuoteRefresh);quoteHandler.postDelayed(autoQuoteRefresh,10_000L)}
  override fun onPause(){quoteHandler.removeCallbacks(autoQuoteRefresh);ambientGlow?.stop();super.onPause()}
  @Volatile private var quoteRefreshRunning=false
@@ -303,8 +309,8 @@ class MainActivity:Activity(){
    }
    elevation=dp(5).toFloat()
   }
-  val navIcons=listOf("⌂","↗","◇","⚙")
-  val navLabels=listOf("Home","Trend Bias","Patterns","Settings")
+  val navIcons=listOf("⌂","↗","◇","⌕","⚙")
+  val navLabels=listOf("Home","Trend Bias","Patterns","Stock Insights","Settings")
   navLabels.forEachIndexed{index,label->
    val target=label
    val selectedTab=page==target
@@ -346,7 +352,7 @@ class MainActivity:Activity(){
     card("EMA 200",if(s.ema200Available&&s.e200>0)money(s.e200) else "Not available")
    }
    content.addView(btn("Retry stock details",true){render("Details")})
-  };"Trend Bias"->trendBiasPage();"Patterns"->chartPatternsPage();"Pattern Analysis"->patternAnalysisPage();"Logs"->logsPage();"Alerts"->alerts();"Theme"->theme();"ThemePalette"->theme();"Prototype"->prototypeHub();"PrototypePage"->prototypePage()}
+  };"Trend Bias"->trendBiasPage();"Patterns"->chartPatternsPage();"Pattern Analysis"->patternAnalysisPage();"Stock Insights"->stockInsightsPage();"Logs"->logsPage();"Alerts"->alerts();"Theme"->theme();"ThemePalette"->theme();"Prototype"->prototypeHub();"PrototypePage"->prototypePage()}
   suppressRenderFade=false
  }
  private inner class MarketMoodGaugeView(context:android.content.Context,private val score:Int,private val mood:String,private val bullish:Int,private val bearish:Int,private val neutral:Int):View(context){
@@ -3439,7 +3445,7 @@ private fun homeStockSearch(){
  }
  private fun patternAnalysisPage(){
   heading(analysisReportTitle,"Stock analysis · "+patternTimeframe)
-  content.addView(btn("‹  Back to Patterns",false){render("Patterns")},LinearLayout.LayoutParams(-1,-2).apply{bottomMargin=dp(10)})
+  content.addView(btn("‹  Back",false){render(insightsReturnPage)},LinearLayout.LayoutParams(-1,-2).apply{bottomMargin=dp(10)})
   card("SELECTED STOCK",analysisReportSymbol+" · "+analysisReportPattern)
   analysisChartView?.let{chart->
    val chartHeader=LinearLayout(this).apply{orientation=0;gravity=Gravity.CENTER_VERTICAL}
@@ -3657,13 +3663,9 @@ private fun homeStockSearch(){
  private fun openPatternChart(symbol:String,pattern:String,selectedSetup:PatternTradeSetup?=null){
   val token=TokenVault.read(this)
   if(token.isNullOrBlank()){toast("Connect Upstox to view the pattern chart.");return}
-  val universe=patternUniverse
+  val universe=if(insightsStock?.symbol.equals(symbol,true))"ALL" else patternUniverse
   val tf=patternTimeframe
-  val raw=prefs.getString("universe_instruments_"+universe,"[]")?:"[]"
-  val instrumentKey=runCatching{
-   val arr=org.json.JSONArray(raw)
-   (0 until arr.length()).mapNotNull{arr.optJSONObject(it)}.firstOrNull{it.optString("symbol").equals(symbol,true)}?.optString("instrument_key")
-  }.getOrNull().orEmpty()
+  val instrumentKey=runCatching{var found:String?=null;prefs.all.keys.filter{it.startsWith("universe_instruments_")}.forEach{key->if(found==null){val a=org.json.JSONArray(prefs.getString(key,"[]")?:"[]");for(i in 0 until a.length()){val o=a.optJSONObject(i)?:continue;if(o.optString("symbol").equals(symbol,true)){found=o.optString("instrument_key");break}}}};found?:insightsStock?.takeIf{it.symbol.equals(symbol,true)}?.instrumentKey}.getOrNull().orEmpty()
   if(instrumentKey.isBlank()){toast("Instrument key unavailable for "+symbol);return}
   toast("Loading completed candles for "+symbol+"…")
   thread(name="NsePulse-PatternChart"){
@@ -3773,6 +3775,7 @@ private fun homeStockSearch(){
       setBackgroundColor(paletteColors().card)
       contentDescription=if(showProvisional)"Live intrabar candle chart; completed-candle pattern status shown separately" else "Confirmed completed OHLC candles with pattern overlays"
      }
+     insightsReturnPage=if(insightsStock?.symbol.equals(symbol,true))"Stock Insights" else "Patterns"
      analysisReportSymbol=symbol
      analysisReportPattern=pattern
      analysisSelectedSetup=selectedSetup
@@ -3790,7 +3793,98 @@ private fun homeStockSearch(){
    }
   }
  }
- private fun chartPatternsPage(){
+     private val stockInsightsTimeframes=listOf("30 Min","1 Hour","2 Hour","4 Hour","Daily","Weekly","Monthly")
+  private fun stockInsightsUniverse():List<Stock>{
+   val map=linkedMapOf<String,Stock>()
+   prefs.all.keys.filter{it.startsWith("universe_instruments_")}.forEach{key->runCatching{val a=org.json.JSONArray(prefs.getString(key,"[]")?:"[]");for(i in 0 until a.length()){val o=a.optJSONObject(i)?:continue;val symbol=o.optString("symbol");val ik=o.optString("instrument_key");if(symbol.isNotBlank()&&ik.isNotBlank()&&!symbol.contains("ETF",true)&&!symbol.endsWith("BEES",true))map.putIfAbsent(symbol.uppercase(Locale.US),Stock(symbol,0.0,0.0,0.0,0.0,"Mixed",instrumentKey=ik))}}}
+   return map.values.sortedBy{it.symbol}
+  }
+  private fun chooseInsightsStock(){
+   val all=stockInsightsUniverse();if(all.isEmpty()){toast("NSE instrument list unavailable. Load an NSE universe first.");return}
+   val box=LinearLayout(this).apply{orientation=1;setPadding(dp(14),dp(8),dp(14),dp(4))}
+   val input=EditText(this).apply{hint="Search stock symbol";singleLine=true;textSize=14f;setTextColor(ink());setHintTextColor(muted());background=shape(panel());setPadding(dp(12),dp(10),dp(12),dp(10))}
+   val list=ListView(this);val rows=all.take(100).toMutableList();val adapter=ArrayAdapter<String>(this,android.R.layout.simple_list_item_1,rows.map{it.symbol});list.adapter=adapter
+   input.addTextChangedListener(object:TextWatcher{override fun beforeTextChanged(s:CharSequence?,start:Int,count:Int,after:Int){};override fun onTextChanged(s:CharSequence?,start:Int,before:Int,count:Int){val q=s?.toString()?.trim().orEmpty();rows.clear();rows.addAll(if(q.isBlank())all.take(100) else all.filter{it.symbol.contains(q,true)}.take(100));adapter.clear();adapter.addAll(rows.map{it.symbol});adapter.notifyDataSetChanged()};override fun afterTextChanged(s:Editable?){} })
+   box.addView(input);box.addView(list,LinearLayout.LayoutParams(-1,dp(340)))
+   val dialog=themedDialog().setTitle("Search NSE stock").setView(box).setNegativeButton("Cancel",null).create()
+   list.setOnItemClickListener{_,_,p,_->insightsStock=rows[p];insightsFrames=emptyList();insightsStatus="Selected "+rows[p].symbol;dialog.dismiss();render("Stock Insights")}
+   dialog.show()
+  }
+  private fun stockInsightsPage(){
+   heading("Stock Insights","Analyse one NSE stock across seven timeframes")
+   val stock=insightsStock
+   val bar=LinearLayout(this).apply{orientation=0;gravity=Gravity.CENTER_VERTICAL;setPadding(dp(12),dp(11),dp(9),dp(11));background=glassPanel(panel(),13)}
+   bar.addView(txt(stock?.symbol?:"Select an NSE stock",15f,ink(),true),LinearLayout.LayoutParams(0,-2,1f))
+   bar.addView(btn(if(stock==null)"Search" else "Change",false){chooseInsightsStock()})
+   content.addView(bar,LinearLayout.LayoutParams(-1,-2).apply{bottomMargin=dp(8)})
+   if(stock==null){card("Stock-level intelligence","Search for a stock to scan chart patterns, confirmed breakouts, developing structures and candlestick signals across 30 Min, 1 Hour, 2 Hour, 4 Hour, Daily, Weekly and Monthly.");return}
+   content.addView(btn(if(insightsLoading)"Scanning…" else "↻  Analyse all timeframes",true){if(!insightsLoading)startStockInsightsScan(stock)})
+   card("Analysis status",insightsStatus)
+   if(insightsFrames.isEmpty())return
+   val bull=insightsFrames.sumOf{it.setups.count{s->s.direction=="Bullish"&&s.status!="Negated"}}
+   val bear=insightsFrames.sumOf{it.setups.count{s->s.direction=="Bearish"&&s.status!="Negated"}}
+   val mood=when{bull>bear*1.25->"Bullish";bear>bull*1.25->"Bearish";bull+bear==0->"Neutral";else->"Mixed"}
+   card("Overall assessment",mood+" · Bullish pattern signals "+bull+" · Bearish pattern signals "+bear+" · "+insightsFrames.count{it.error==null}+"/7 timeframes analysed")
+   heading("Patterns by timeframe","Tap a pattern to open its chart and simulations.")
+   insightsFrames.forEach{f->
+    val section=LinearLayout(this).apply{orientation=1;setPadding(dp(11),dp(9),dp(11),dp(9));background=glassPanel(panel(),12)}
+    section.addView(txt(f.timeframe+" · "+(f.error?:f.trend),12f,if(f.trend=="Bullish")positive() else if(f.trend=="Bearish")negative() else ink(),true))
+    if(f.error!=null)section.addView(txt(f.error,9f,negative()).apply{setPadding(0,dp(5),0,0)})
+    else{
+     section.addView(txt("Completed-candle close "+money(f.close)+" · "+f.setups.size+" patterns",9f,muted()).apply{setPadding(0,dp(4),0,dp(5))})
+     f.setups.forEach{p->
+      val item=LinearLayout(this).apply{orientation=0;gravity=Gravity.CENTER_VERTICAL;setPadding(dp(8),dp(7),dp(6),dp(7));background=shape(panel());isClickable=true;setOnClickListener{patternTimeframe=f.timeframe;openPatternChart(stock.symbol,p.pattern,p)}}
+      val col=LinearLayout(this).apply{orientation=1}
+      col.addView(txt(p.pattern,10f,ink(),true));col.addView(txt(p.direction+" · "+p.status+" · Quality "+p.qualityScore+"/100",9f,muted()))
+      if(p.target>0)col.addView(txt("Indicative target "+money(p.target)+" · Invalidation "+money(p.invalidationLevel),9f,accent))
+      item.addView(col,LinearLayout.LayoutParams(0,-2,1f));item.addView(txt("CHART ›",8f,accent,true));section.addView(item,LinearLayout.LayoutParams(-1,-2).apply{topMargin=dp(4)})
+     }
+     if(f.setups.isEmpty())section.addView(txt("No patterns detected in completed candles.",9f,muted()))
+    }
+    content.addView(section,LinearLayout.LayoutParams(-1,-2).apply{bottomMargin=dp(7)})
+   }
+  }
+  private fun startStockInsightsScan(stock:Stock){
+   val token=TokenVault.read(this);if(token.isNullOrBlank()){toast("Connect Upstox first.");return}
+   insightsLoading=true;insightsFrames=emptyList();insightsStatus="Starting "+stock.symbol+" analysis…";render("Stock Insights")
+   thread(name="NsePulse-StockInsights"){
+    val out=mutableListOf<StockInsightsFrame>()
+    stockInsightsTimeframes.forEachIndexed{index,tf->
+     try{
+      runOnUiThread{if(page=="Stock Insights"){insightsStatus="Scanning "+tf+" ("+(index+1)+"/7)";render("Stock Insights")}}
+      val (unit,interval)=timeframeSpec(tf);val today=LocalDate.now(java.time.ZoneId.of("Asia/Kolkata"));val from=PatternTimeframeRules.lookbackStart(tf,today).toString();val key=java.net.URLEncoder.encode(stock.instrumentKey,"UTF-8")
+      val url="https://api.upstox.com/v3/historical-candle/"+key+"/"+unit+"/"+interval+"/"+today+"/"+from
+      val h=fetchPatternCandlesWithRetry(Request.Builder().url(url).header("Accept","application/json").header("Authorization","Bearer "+token).build())
+      val history=(0 until h.length()).mapNotNull{h.optJSONArray(it)}
+      val intra=if(tf in listOf("30 Min","1 Hour","2 Hour","4 Hour")){val u="https://api.upstox.com/v3/historical-candle/intraday/"+key+"/"+unit+"/"+interval;val a=fetchPatternCandlesWithRetry(Request.Builder().url(u).header("Accept","application/json").header("Authorization","Bearer "+token).build());(0 until a.length()).mapNotNull{a.optJSONArray(it)}}else emptyList()
+      val now=java.time.OffsetDateTime.now(java.time.ZoneId.of("Asia/Kolkata"));val developing=runCatching{fetchDevelopingPatternRows(token,stock.instrumentKey,tf,now)}.getOrDefault(emptyList())
+      val (completed,openRows)=PatternScanAdapter.splitCompletedAndDevelopingRows(history,intra+developing,tf,now)
+      val batch=PatternScanAdapter.parseCompletedRows(completed,System.currentTimeMillis())
+      if(batch.candles.size<ChartPatternEngine.MIN_HISTORY_BARS)throw IllegalStateException("Insufficient completed candles ("+batch.candles.size+")")
+      val setups=mutableListOf<PatternTradeSetup>()
+      PatternScanAdapter.detect(stock.symbol,tf,batch,0.0,includeAwayFromTrigger=true).forEach{r->
+       val d=r.detection
+       val dir=when(d.direction){ChartPatternEngine.Direction.BULLISH->"Bullish";ChartPatternEngine.Direction.BEARISH->"Bearish";ChartPatternEngine.Direction.NEUTRAL->if(d.upperDistanceAtr<=d.lowerDistanceAtr)"Bullish" else "Bearish"}
+       val status=when(d.status){ChartPatternEngine.Status.BREAKOUT->"Breakout";ChartPatternEngine.Status.BREAKDOWN->"Breakdown";ChartPatternEngine.Status.READY_TO_BREAK_OUT->"Ready to Break Out";ChartPatternEngine.Status.READY_TO_BREAK_DOWN->"Ready to Break Down";ChartPatternEngine.Status.FAILED_BREAKOUT,ChartPatternEngine.Status.FAILED_BREAKDOWN,ChartPatternEngine.Status.INVALIDATED->"Negated";else->"Detected"}
+       val boundary=when(d.pattern){ChartPatternEngine.PatternType.BEARISH_RESISTANCE_RETEST->d.upperBoundary;ChartPatternEngine.PatternType.BULLISH_SUPPORT_RETEST->d.lowerBoundary;ChartPatternEngine.PatternType.RISING_WEDGE->d.lowerBoundary;ChartPatternEngine.PatternType.FALLING_WEDGE->d.upperBoundary;else->if(dir=="Bullish")d.upperBoundary else d.lowerBoundary}
+       val trigger=d.neckline?.takeIf{it>0&&it.isFinite()}?:boundary;val target=PatternMeasuredMoveTargets.calculate(d,batch.candles,trigger)?:0.0
+       val name=d.pattern.name.lowercase(Locale.US).split('_').joinToString(" "){it.replaceFirstChar{c->c.uppercase()}}
+       setups.add(PatternTradeSetup(stock.symbol,name,dir,status,null,0.0,0.0,null,null,"Pattern quality "+d.qualityScore+"/100 · ATR "+String.format(Locale.US,"%.2f",d.atr),d.qualityScore,boundary,r.ltp,d.atr,if(dir=="Bullish")d.lowerBoundary else d.upperBoundary,null,target,savedGeometry=encodePatternGeometry(d,batch.candles),signalTimestamp=d.detectedTimestamp,stateTimestamp=d.detectedTimestamp))
+      }
+      runCatching{PatternScanAdapter.detectDeveloping(stock.symbol,tf,batch,openRows,now,0.0)}.getOrDefault(emptyList()).forEach{r->
+       val d=r.detection;val dir=when(d.direction){ChartPatternEngine.Direction.BULLISH->"Bullish";ChartPatternEngine.Direction.BEARISH->"Bearish";else->"Neutral"};val name=d.pattern.name.lowercase(Locale.US).split('_').joinToString(" "){it.replaceFirstChar{c->c.uppercase()}}
+       if(!setups.any{it.pattern.equals(name,true)&&it.direction==dir}){val boundary=if(dir=="Bullish")d.upperBoundary else d.lowerBoundary;val target=PatternMeasuredMoveTargets.calculate(d,batch.candles,d.neckline?:boundary)?:0.0;setups.add(PatternTradeSetup(stock.symbol,name,dir,if(dir=="Bearish")"Ready to Break Down" else "Ready to Break Out",null,0.0,0.0,null,null,"Developing pattern · provisional until candle close.",d.qualityScore,boundary,r.ltp,d.atr,if(dir=="Bullish")d.lowerBoundary else d.upperBoundary,null,target,savedGeometry=encodePatternGeometry(d,batch.candles),signalTimestamp=d.detectedTimestamp,stateTimestamp=d.detectedTimestamp))}
+      }
+      PatternScanAdapter.detectCandlestick(batch).forEach{c->val name=c.type.name.lowercase(Locale.US).split('_').joinToString(" "){it.replaceFirstChar{ch->ch.uppercase()}};val dir=when(c.direction){CandlestickPatternEngine.Direction.BULLISH->"Bullish";CandlestickPatternEngine.Direction.BEARISH->"Bearish";else->"Neutral"};setups.add(PatternTradeSetup(stock.symbol,"Candlestick · "+name,dir,"Pattern detected",null,0.0,0.0,null,null,"Candlestick observation · "+c.context,c.confidence,0.0,batch.candles.last().close,0.0,signalTimestamp=c.detectedTimestamp,stateTimestamp=c.detectedTimestamp))}
+      val up=setups.count{it.direction=="Bullish"&&it.status!="Negated"};val dn=setups.count{it.direction=="Bearish"&&it.status!="Negated"}
+      out.add(StockInsightsFrame(tf,batch.candles.last().close,if(up>dn)"Bullish" else if(dn>up)"Bearish" else "Mixed",deduplicatePatternSetups(setups).sortedByDescending{it.qualityScore}))
+     }catch(e:Exception){out.add(StockInsightsFrame(tf,0.0,"Unavailable",emptyList(),(e.message?:e.javaClass.simpleName).take(140)));recordAppLog("Stock Insights "+stock.symbol+" "+tf+" · "+(e.message?:e.javaClass.simpleName))}
+     Thread.sleep(300L);runOnUiThread{if(insightsStock?.instrumentKey==stock.instrumentKey){insightsFrames=out.toList();insightsStatus="Analysed "+out.size+"/7 timeframes · "+out.count{it.error==null}+" successful.";if(page=="Stock Insights")render("Stock Insights")}}
+    }
+    runOnUiThread{insightsLoading=false;insightsFrames=out.toList();insightsStatus="Analysis complete · "+out.count{it.error==null}+"/7 timeframes successful.";if(page=="Stock Insights")render("Stock Insights")}
+   }
+  }
+private fun chartPatternsPage(){
   loadPatternResults()
   val titleRow=LinearLayout(this).apply{orientation=0;gravity=Gravity.CENTER_VERTICAL}
   val titleCol=LinearLayout(this).apply{orientation=1}
