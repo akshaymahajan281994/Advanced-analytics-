@@ -104,6 +104,7 @@ class MainActivity:Activity(){
  private var insightsQuoteUpdatedAt=0L
  private var insightsFrames:List<StockInsightsFrame> = emptyList()
  private var insightsLoading=false
+ private var insightsRefreshTask:Runnable?=null
  private var insightsStatus="Search for an NSE stock to begin."
  private var insightsReturnPage="Stock Insights"
  private var source="Upstox API"
@@ -3890,7 +3891,7 @@ private fun homeStockSearch(){
      insightsUniverse=code;prefs.edit().putString("insights_universe",code).apply()
      insightsStock=null;insightsFrames=emptyList()
      val count=runCatching{org.json.JSONArray(prefs.getString("universe_instruments_"+code,"[]")?:"[]").length()}.getOrDefault(0)
-     insightsStatus=if(count>0)options[which].first+" selected · "+count+" instruments available." else options[which].first+" selected · instrument list not loaded yet. Showing cached NSE stocks."
+     insightsStatus=if(count>0)options[which].first+" selected · "+count+" instruments available." else options[which].first+" selected · use Load stocks to download this universe.""
      dialog.dismiss();render("Stock Insights")
     }.setNegativeButton("Cancel",null).show()
   }
@@ -3921,7 +3922,7 @@ private fun homeStockSearch(){
    val fill=View(this).apply{background=GradientDrawable().apply{setColor(if(complete)positive() else accent);cornerRadius=dp(5).toFloat()}}
    val frame=FrameLayout(this).apply{addView(track,FrameLayout.LayoutParams(-1,dp(6)));addView(fill,FrameLayout.LayoutParams(0,dp(6)))}
    frame.post{val width=(frame.width*pct/100f).toInt();fill.layoutParams=FrameLayout.LayoutParams(width,dp(6))}
-   coverageCard.addView(frame,LinearLayout.LayoutParams(-1,dp(6)).apply{topMargin=dp(7)})
+   coverageCard.addView(frame,LinearLayout.LayoutParams(-1,dp(6)).apply{topMargin=dp(9);bottomMargin=dp(8)})
    val status=prefs.getString("scan_status_"+insightsUniverse+"_days","")?:""
    val busy=status.contains("queued",true)||status.contains("loading",true)||status.contains("preparing",true)||status.contains("scanning",true)||status.contains("batch",true)
    coverageCard.addView(btn(if(busy)"Loading stocks…" else if(available)"Refresh stock list" else "Load stocks",true){
@@ -3959,6 +3960,23 @@ private fun homeStockSearch(){
    }
    return input
   }
+  private fun stockInsightsListView(){
+   val all=stockInsightsUniverse(insightsUniverse)
+   if(all.isEmpty())return
+   val title=LinearLayout(this).apply{orientation=0;gravity=Gravity.CENTER_VERTICAL;setPadding(dp(2),dp(7),dp(2),dp(6))}
+   title.addView(txt("AVAILABLE STOCKS",9f,muted(),true),LinearLayout.LayoutParams(0,-2,1f))
+   title.addView(txt(all.size.toString()+" stocks",9f,muted(),true))
+   content.addView(title)
+   val shown=all.take(60)
+   shown.forEach{stock->
+    val item=LinearLayout(this).apply{orientation=0;gravity=Gravity.CENTER_VERTICAL;setPadding(dp(12),dp(10),dp(10),dp(10));background=glassPanel(panel(),10)}
+    item.addView(txt(stock.symbol,12f,ink(),true),LinearLayout.LayoutParams(0,-2,1f))
+    item.addView(txt("Select  ›",10f,accent(),true))
+    item.setOnClickListener{insightsStock=stock;insightsFrames=emptyList();insightsQuoteUpdatedAt=0L;insightsStatus="Selected "+stock.symbol;render("Stock Insights")}
+    content.addView(item,LinearLayout.LayoutParams(-1,-2).apply{bottomMargin=dp(5)})
+   }
+   if(all.size>shown.size)content.addView(txt("Showing first "+shown.size+" stocks. Use search above to find any of the "+all.size+".",9f,muted()).apply{setPadding(dp(2),dp(4),dp(2),dp(8))})
+  }
   private fun stockInsightsPage(){
    heading("Stock Insights","Analyse one NSE stock across seven timeframes")
    val universeBar=LinearLayout(this).apply{orientation=0;gravity=Gravity.CENTER_VERTICAL;setPadding(dp(11),dp(7),dp(9),dp(7));background=glassPanel(panel(),12)}
@@ -3969,6 +3987,12 @@ private fun homeStockSearch(){
    val stock=insightsStock
    if(stock==null){
     content.addView(stockInsightsSearchField(),LinearLayout.LayoutParams(-1,dp(52)).apply{bottomMargin=dp(8)})
+    stockInsightsListView()
+    val currentStatus=prefs.getString("scan_status_"+insightsUniverse+"_days","")?:""
+    val stillBusy=currentStatus.contains("queued",true)||currentStatus.contains("loading",true)||currentStatus.contains("preparing",true)||currentStatus.contains("scanning",true)||currentStatus.contains("batch",true)||currentStatus.startsWith("Starting",true)
+    insightsRefreshTask?.let{content.removeCallbacks(it)}
+    insightsRefreshTask=null
+    if(stillBusy){val task=Runnable{insightsRefreshTask=null;if(page=="Stock Insights"&&insightsStock==null)render("Stock Insights")};insightsRefreshTask=task;content.postDelayed(task,1800L)}
     return
    }
    val selectedBar=LinearLayout(this).apply{orientation=0;gravity=Gravity.CENTER_VERTICAL;setPadding(dp(12),dp(11),dp(9),dp(11));background=glassPanel(panel(),13)}
