@@ -3870,22 +3870,13 @@ private fun homeStockSearch(){
    val map=linkedMapOf<String,Stock>()
    val raw=prefs.getString("universe_instruments_"+universe,null)
    if(!raw.isNullOrBlank())runCatching{
-    val a=org.json.JSONArray(raw)
-    for(i in 0 until a.length()){
-     val o=a.optJSONObject(i)?:continue
-     val symbol=o.optString("symbol").trim();val ik=o.optString("instrument_key").trim()
-     if(symbol.isNotBlank()&&ik.isNotBlank()&&!symbol.contains("ETF",true)&&!symbol.endsWith("BEES",true))
-      map.putIfAbsent(symbol.uppercase(Locale.US),Stock(symbol,0.0,0.0,0.0,0.0,"Mixed",instrumentKey=ik))
+    val arr=org.json.JSONArray(raw)
+    for(i in 0 until arr.length()){
+     val o=arr.optJSONObject(i)?:continue
+     val symbol=o.optString("symbol").trim();val key=o.optString("instrument_key").trim()
+     if(symbol.isNotBlank()&&key.isNotBlank()&&!symbol.contains("ETF",true)&&!symbol.endsWith("BEES",true))
+      map.putIfAbsent(symbol.uppercase(Locale.US),Stock(symbol,0.0,0.0,0.0,0.0,"Mixed",instrumentKey=key))
     }
-   }
-   // If a selected index has not been downloaded yet, show the already cached
-   // NSE universe as a fallback and explain the missing index list in the picker.
-   if(map.isEmpty())prefs.all.keys.filter{it.startsWith("universe_instruments_")}.forEach{key->
-    runCatching{val a=org.json.JSONArray(prefs.getString(key,"[]")?:"[]");for(i in 0 until a.length()){
-     val o=a.optJSONObject(i)?:continue;val symbol=o.optString("symbol").trim();val ik=o.optString("instrument_key").trim()
-     if(symbol.isNotBlank()&&ik.isNotBlank()&&!symbol.contains("ETF",true)&&!symbol.endsWith("BEES",true))
-      map.putIfAbsent(symbol.uppercase(Locale.US),Stock(symbol,0.0,0.0,0.0,0.0,"Mixed",instrumentKey=ik))
-    }}
    }
    return map.values.sortedBy{it.symbol}
   }
@@ -3906,20 +3897,14 @@ private fun homeStockSearch(){
   private fun stockInsightsCoverage():Triple<Int,Int,Boolean>{
    val raw=prefs.getString("universe_instruments_"+insightsUniverse,null)
    if(raw.isNullOrBlank())return Triple(0,0,false)
-   val loaded=runCatching{
-    val a=org.json.JSONArray(raw)
-    (0 until a.length()).mapNotNull{i->a.optJSONObject(i)?.let{o->
+   val count=runCatching{
+    val arr=org.json.JSONArray(raw)
+    (0 until arr.length()).mapNotNull{i->arr.optJSONObject(i)?.let{o->
      val symbol=o.optString("symbol").trim();val key=o.optString("instrument_key").trim()
      if(symbol.isNotBlank()&&key.isNotBlank()&&!symbol.contains("ETF",true)&&!symbol.endsWith("BEES",true))symbol.uppercase(Locale.US) else null
     }}.distinct().size
    }.getOrDefault(0)
-   val expected=when(insightsUniverse){
-    "NIFTY50"->50;"NIFTY_NEXT50"->50;"NIFTY100"->100;"NIFTY200"->200;"NIFTY500"->500
-    "MIDCAP50"->50;"MIDCAP100"->100;"OTHER_MIDCAP"->150;"SMALLCAP50"->50;"SMALLCAP100"->100;"OTHER_SMALLCAP"->250
-    "MIDSMALL400"->400;"MID_SELECT"->25;"LARGEMID250"->250;"MICROCAP250"->250
-    else->loaded
-   }
-   return Triple(loaded,expected.coerceAtLeast(loaded),true)
+   Triple(count,count,true)
   }
   private fun stockInsightsCoverageView(){
    val (loaded,total,available)=stockInsightsCoverage()
@@ -3937,6 +3922,19 @@ private fun homeStockSearch(){
    val frame=FrameLayout(this).apply{addView(track,FrameLayout.LayoutParams(-1,dp(6)));addView(fill,FrameLayout.LayoutParams(0,dp(6)))}
    frame.post{val width=(frame.width*pct/100f).toInt();fill.layoutParams=FrameLayout.LayoutParams(width,dp(6))}
    coverageCard.addView(frame,LinearLayout.LayoutParams(-1,dp(6)).apply{topMargin=dp(7)})
+   val status=prefs.getString("scan_status_"+insightsUniverse+"_days","")?:""
+   val busy=status.contains("queued",true)||status.contains("loading",true)||status.contains("preparing",true)||status.contains("scanning",true)||status.contains("batch",true)
+   coverageCard.addView(btn(if(busy)"Loading stocks…" else if(available)"Refresh stock list" else "Load stocks",true){
+    if(!busy){
+     if(TokenVault.read(this).isNullOrBlank()){toast("Connect Upstox first to load NSE stocks.");render("Settings")}
+     else{
+      val unit="days"
+      prefs.edit().putLong(scanKey("scan_started_at",unit,insightsUniverse),System.currentTimeMillis()).putLong(scanKey("scan_completed_at",unit,insightsUniverse),0L).putInt(scanKey("scan_offset",unit,insightsUniverse),0).putString(scanKey("scan_status",unit,insightsUniverse),"Loading instrument list…").apply()
+      NseScanScheduler.start(this,insightsUniverse,unit,true)
+      toast("Loading "+universeLabelFor(insightsUniverse)+" stock list…");render("Stock Insights")
+     }
+    }
+   })
    content.addView(coverageCard,LinearLayout.LayoutParams(-1,-2).apply{bottomMargin=dp(8)})
   }
   private fun stockInsightsSearchField():AutoCompleteTextView{
