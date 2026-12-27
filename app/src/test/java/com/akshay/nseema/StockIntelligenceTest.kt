@@ -211,4 +211,24 @@ class StockIntelligenceTest {
         assertTrue(result.reasons.any { it.contains("score below 75") })
         assertTrue(result.reasons.any { it.contains("not aligned") })
     }
+
+    @Test fun baselineCurrentEmaScoreAllowsVolumeOnlyWhenEmasAreMissing() {
+        val result = StockIntelligence.emaTrendScore(
+            close = 100.0, ema20 = null, ema50 = null, ema200 = null,
+            goldenCross = false, deathCross = false,
+            breakoutConfirmed = false, breakdownConfirmed = false,
+            relativeVolume = 2.0, bullish = true
+        )
+        assertEquals(100, result.total)
+        assertEquals(10, result.availableWeight)
+        assertEquals(10, result.coveragePct)
+    }
+
+    @Test fun baselineCurrentHorizonScoreOmitsSetupWeightWhenNoSetupFlagExists() {
+        val daily = horizonFrame("Daily", setup = false)
+        val weekly = horizonFrame("Weekly", setup = false)
+        val result = StockIntelligence.assessSwing(daily, weekly)
+        assertEquals(75, result.coveragePct)
+        assertEquals(93, result.qualityScore)
+    }
 }
