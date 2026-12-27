@@ -3878,7 +3878,8 @@ private fun homeStockSearch(){
    val verdictCard=LinearLayout(this).apply{orientation=1;setPadding(dp(13),dp(12),dp(13),dp(12));background=glassPanel(panel(),14)}
    verdictCard.addView(txt("OVERALL TRADING VERDICT",9f,muted(),true))
    verdictCard.addView(txt(verdict.action+" · "+verdict.title,17f,verdictColor,true).apply{setPadding(0,dp(4),0,dp(5))})
-   verdictCard.addView(txt(verdict.explanation,10f,ink()))\n   verdictCard.addView(txt(verdict.entryPlan,10f,ink()).apply{setPadding(0,dp(9),0,dp(2))})
+   verdictCard.addView(txt(verdict.explanation,10f,ink()))
+   verdictCard.addView(txt(verdict.entryPlan,10f,ink()).apply{setPadding(0,dp(9),0,dp(2))})
    verdictCard.addView(txt("Higher-timeframe bias: "+String.format(Locale.US,"%+.2f",verdict.higherScore)+" · Entry-timeframe momentum: "+String.format(Locale.US,"%+.2f",verdict.lowerScore),9f,muted()).apply{setPadding(0,dp(7),0,dp(2))})
    verdictCard.addView(txt("Pattern observations · Bullish "+bull+" · Bearish "+bear+" · "+insightsFrames.count{it.error==null}+"/7 timeframes analysed",9f,muted()))
    content.addView(verdictCard,LinearLayout.LayoutParams(-1,-2).apply{topMargin=dp(8);bottomMargin=dp(12)})
