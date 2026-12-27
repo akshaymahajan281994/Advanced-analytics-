@@ -3904,7 +3904,7 @@ private fun homeStockSearch(){
      if(symbol.isNotBlank()&&key.isNotBlank()&&!symbol.contains("ETF",true)&&!symbol.endsWith("BEES",true))symbol.uppercase(Locale.US) else null
     }}.distinct().size
    }.getOrDefault(0)
-   Triple(count,count,true)
+   return Triple(count,count,true)
   }
   private fun stockInsightsCoverageView(){
    val (loaded,total,available)=stockInsightsCoverage()
