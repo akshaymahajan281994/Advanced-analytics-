@@ -101,6 +101,7 @@ class MainActivity:Activity(){
  private var patternSignalFilter="All signals"
  private var insightsUniverse="NIFTY50"
  private var insightsStock:Stock?=null
+ private var insightsQuoteUpdatedAt=0L
  private var insightsFrames:List<StockInsightsFrame> = emptyList()
  private var insightsLoading=false
  private var insightsStatus="Search for an NSE stock to begin."
@@ -1210,7 +1211,13 @@ private fun homeStockSearch(){
   val direction=if(bullish)"BULLISH" else "BEARISH"
   return (direction+" · "+if(aligned)strength else "PULLBACK") to if(bullish)positive() else negative()
  }
- private fun emaStrengthScore(s:Stock):Int{
+ private fun emaStrengthSide(s:Stock):String{
+   val args=arrayOf(s.close,s.e20.takeIf{s.ema20Available},s.e50.takeIf{s.ema50Available},s.e200.takeIf{s.ema200Available},s.golden,s.death,s.breakoutConfirmed,s.breakdownConfirmed,s.relativeVolume)
+   val bull=StockIntelligence.emaTrendScore(s.close,s.e20.takeIf{s.ema20Available},s.e50.takeIf{s.ema50Available},s.e200.takeIf{s.ema200Available},s.golden,s.death,s.breakoutConfirmed,s.breakdownConfirmed,s.relativeVolume,true).total
+   val bear=StockIntelligence.emaTrendScore(s.close,s.e20.takeIf{s.ema20Available},s.e50.takeIf{s.ema50Available},s.e200.takeIf{s.ema200Available},s.golden,s.death,s.breakoutConfirmed,s.breakdownConfirmed,s.relativeVolume,false).total
+   return when { bull>bear -> "BULL "+bull; bear>bull -> "BEAR "+bear; else -> "MIXED" }
+  }
+  private fun emaStrengthScore(s:Stock):Int{
   val e20=s.e20.takeIf{s.ema20Available};val e50=s.e50.takeIf{s.ema50Available};val e200=s.e200.takeIf{s.ema200Available}
   val bull=StockIntelligence.emaTrendScore(s.close,e20,e50,e200,s.golden,s.death,s.breakoutConfirmed,s.breakdownConfirmed,s.relativeVolume,true)
   val bear=StockIntelligence.emaTrendScore(s.close,e20,e50,e200,s.golden,s.death,s.breakoutConfirmed,s.breakdownConfirmed,s.relativeVolume,false)
@@ -1342,7 +1349,7 @@ private fun homeStockSearch(){
    box.addView(left,LinearLayout.LayoutParams(0,-2,1f).apply{marginEnd=dp(8)})
    val right=LinearLayout(this).apply{orientation=1;gravity=Gravity.END}
    right.addView(txt(bias,11f,if(bias.startsWith("BULLISH"))positive() else if(bias.startsWith("BEARISH"))negative() else muted(),true).apply{gravity=Gravity.RIGHT})
-   right.addView(txt("EMA SCORE "+emaStrengthScore(stock)+"/100",11f,accent,true).apply{gravity=Gravity.RIGHT;setPadding(0,dp(4),0,0)})
+   right.addView(txt("EMA SCORE "+emaStrengthScore(stock)+"/100 · "+emaStrengthSide(stock),11f,accent,true).apply{gravity=Gravity.RIGHT;setPadding(0,dp(4),0,0)})
    right.addView(txt("RVOL "+if(stock.relativeVolume>0)String.format(Locale.US,"%.2f×",stock.relativeVolume) else "—",10f,muted()).apply{gravity=Gravity.RIGHT;setPadding(0,dp(3),0,0)})
    box.addView(right)
    content.addView(box,LinearLayout.LayoutParams(-1,-2).apply{bottomMargin=dp(9)})
@@ -1383,7 +1390,7 @@ private fun homeStockSearch(){
   box.addView(left,LinearLayout.LayoutParams(0,-2,1.0f))
   val volume=LinearLayout(this).apply{orientation=1;gravity=Gravity.END;addView(txt(rel,13f,relTone,true).apply{gravity=Gravity.RIGHT});addView(txt(if(s.breakoutConfirmed)"CONFIRMED" else if(s.breakout)"BREAKOUT" else if(s.volume>0)"VOL "+String.format(Locale.US,"%.0f",s.volume) else "NO VOL DATA",8f,muted(),true).apply{gravity=Gravity.RIGHT})}
   box.addView(volume,LinearLayout.LayoutParams(0,-2,0.78f))
-  val biasView=LinearLayout(this).apply{orientation=1;gravity=Gravity.END;addView(txt(bias.first,9f,bias.second,true).apply{gravity=Gravity.RIGHT});addView(txt("EMA SCORE "+emaStrengthScore(s)+"/100",9f,accent,true).apply{gravity=Gravity.RIGHT});addView(txt(if(s.ema20Available&&s.ema50Available&&s.ema200Available)"EMA 20/50/200" else "EMA DATA SHORT",8f,muted()).apply{gravity=Gravity.RIGHT})}
+  val biasView=LinearLayout(this).apply{orientation=1;gravity=Gravity.END;addView(txt(bias.first,9f,bias.second,true).apply{gravity=Gravity.RIGHT});addView(txt("EMA SCORE "+emaStrengthScore(s)+"/100 · "+emaStrengthSide(s),9f,accent,true).apply{gravity=Gravity.RIGHT});addView(txt(if(s.ema20Available&&s.ema50Available&&s.ema200Available)"EMA 20/50/200" else "EMA DATA SHORT",8f,muted()).apply{gravity=Gravity.RIGHT})}
   box.addView(biasView,LinearLayout.LayoutParams(0,-2,1.15f))
   val lp=LinearLayout.LayoutParams(-1,-2);lp.bottomMargin=dp(8);parent.addView(box,lp)
  }
@@ -2266,7 +2273,7 @@ private fun homeStockSearch(){
   return (candles.lastIndex-signalIndex).coerceAtLeast(0)
  }
  private data class PatternTradeSetup(val symbol:String,val pattern:String,val direction:String,val status:String,val entry:Double?,val stop:Double,val target:Double,val upsidePct:Double?,val riskReward:Double?,val note:String,val qualityScore:Int=0,val neckline:Double=0.0,val ltp:Double?=null,val atr:Double=0.0,val invalidationLevel:Double=0.0,val candleConfirmedStatus:String?=null,val tentativeTarget:Double=0.0,val confirmationVolume:Double=0.0,val confirmationAverageVolume20:Double=0.0,val confirmationRelativeVolume:Double=0.0,val targetLifecycleStatus:String="TENTATIVE",val savedGeometry:String="",val signalTimestamp:Long=0L,val stateTimestamp:Long=signalTimestamp,val signalAgeCandles:Int=-1,val confirmationTimestamp:Long=0L)
- private data class StockInsightsFrame(val timeframe:String,val close:Double,val trend:String,val setups:List<PatternTradeSetup>,val error:String?=null)
+ private data class StockInsightsFrame(val timeframe:String,val close:Double,val trend:String,val setups:List<PatternTradeSetup>,val error:String?=null,val asOfTimestamp:Long=0L)
  private data class InsightsVerdict(val bias:String,val action:String,val title:String,val explanation:String,val entryPlan:String,val higherScore:Double,val lowerScore:Double)
  private fun stockInsightsVerdict(frames:List<StockInsightsFrame>):InsightsVerdict{
   val weights=mapOf("Monthly" to 4.0,"Weekly" to 3.0,"Daily" to 3.0,"4 Hour" to 2.0,"2 Hour" to 1.5,"1 Hour" to 1.0,"30 Min" to 0.75)
@@ -3948,6 +3955,8 @@ private fun homeStockSearch(){
    if(stock==null){card("Stock-level intelligence","Search for a stock to scan chart patterns, confirmed breakouts, developing structures and candlestick signals across 30 Min, 1 Hour, 2 Hour, 4 Hour, Daily, Weekly and Monthly.");return}
    content.addView(btn(if(insightsLoading)"Scanning…" else "↻  Analyse all timeframes",true){if(!insightsLoading)startStockInsightsScan(stock)})
    card("Analysis status",insightsStatus)
+   val quoteTime=if(insightsQuoteUpdatedAt>0L)java.time.Instant.ofEpochMilli(insightsQuoteUpdatedAt).atZone(java.time.ZoneId.of("Asia/Kolkata")).format(java.time.format.DateTimeFormatter.ofPattern("dd MMM, HH:mm:ss")) else "not refreshed yet"
+   content.addView(txt(if(stock.ltp>0.0)"Live LTP "+money(stock.ltp)+" · quote "+quoteTime else "Latest completed close "+money(stock.close)+" · quote "+quoteTime,9f,muted()).apply{setPadding(0,dp(2),0,dp(6))})
    if(insightsFrames.isEmpty())return
    val bull=insightsFrames.sumOf{it.setups.count{s->s.direction=="Bullish"&&s.status!="Negated"}}
    val bear=insightsFrames.sumOf{it.setups.count{s->s.direction=="Bearish"&&s.status!="Negated"}}
@@ -3988,7 +3997,8 @@ private fun homeStockSearch(){
     section.addView(txt(f.timeframe+" · "+(f.error?:f.trend),12f,if(f.trend=="Bullish")positive() else if(f.trend=="Bearish")negative() else ink(),true))
     if(f.error!=null)section.addView(txt(f.error,9f,negative()).apply{setPadding(0,dp(5),0,0)})
     else{
-     section.addView(txt("Completed-candle close "+money(f.close)+" · "+f.setups.size+" patterns",9f,muted()).apply{setPadding(0,dp(4),0,dp(5))})
+     val candleAsOf=if(f.asOfTimestamp>0L)java.time.Instant.ofEpochMilli(f.asOfTimestamp).atZone(java.time.ZoneId.of("Asia/Kolkata")).format(java.time.format.DateTimeFormatter.ofPattern("dd MMM yyyy, HH:mm")) else "date unavailable"
+      section.addView(txt("Completed-candle close "+money(f.close)+" · As of "+candleAsOf+" · "+f.setups.size+" patterns",9f,muted()).apply{setPadding(0,dp(4),0,dp(5))})
      f.setups.forEach{p->
       val item=LinearLayout(this).apply{orientation=0;gravity=Gravity.CENTER_VERTICAL;setPadding(dp(8),dp(7),dp(6),dp(7));background=shape(panel());isClickable=true;setOnClickListener{patternTimeframe=f.timeframe;openPatternChart(stock.symbol,p.pattern,p)}}
       val col=LinearLayout(this).apply{orientation=1}
@@ -4008,7 +4018,7 @@ private fun homeStockSearch(){
   thread(name="NsePulse-InsightsQuote"){
    try{
     val price=fetchPatternLiveLtp(token,current.instrumentKey)?:return@thread
-    runOnUiThread{if(page=="Stock Insights"&&insightsStock?.instrumentKey==current.instrumentKey){insightsStock=insightsStock?.copy(ltp=price);render("Stock Insights")}}
+    runOnUiThread{if(page=="Stock Insights"&&insightsStock?.instrumentKey==current.instrumentKey){insightsStock=insightsStock?.copy(ltp=price);insightsQuoteUpdatedAt=System.currentTimeMillis();render("Stock Insights")}}
    }catch(e:Exception){recordAppLog("Stock Insights quote · "+current.symbol+" · "+(e.message?:e.javaClass.simpleName))}
   }
  }
@@ -4046,7 +4056,7 @@ private fun homeStockSearch(){
       }
       PatternScanAdapter.detectCandlestick(batch).forEach{c->val name=c.type.name.lowercase(Locale.US).split('_').joinToString(" "){it.replaceFirstChar{ch->ch.uppercase()}};val dir=when(c.direction){CandlestickPatternEngine.Direction.BULLISH->"Bullish";CandlestickPatternEngine.Direction.BEARISH->"Bearish";else->"Neutral"};setups.add(PatternTradeSetup(stock.symbol,"Candlestick · "+name,dir,"Pattern detected",null,0.0,0.0,null,null,"Candlestick observation · "+c.context,c.confidence,0.0,batch.candles.last().close,0.0,signalTimestamp=c.detectedTimestamp,stateTimestamp=c.detectedTimestamp))}
       val up=setups.count{it.direction=="Bullish"&&it.status!="Negated"};val dn=setups.count{it.direction=="Bearish"&&it.status!="Negated"}
-      out.add(StockInsightsFrame(tf,batch.candles.last().close,if(up>dn)"Bullish" else if(dn>up)"Bearish" else "Mixed",deduplicatePatternSetups(setups).sortedByDescending{it.qualityScore}))
+      out.add(StockInsightsFrame(tf,batch.candles.last().close,if(up>dn)"Bullish" else if(dn>up)"Bearish" else "Mixed",deduplicatePatternSetups(setups).sortedByDescending{it.qualityScore},asOfTimestamp=batch.candles.last().timestamp))
      }catch(e:Exception){out.add(StockInsightsFrame(tf,0.0,"Unavailable",emptyList(),(e.message?:e.javaClass.simpleName).take(140)));recordAppLog("Stock Insights "+stock.symbol+" "+tf+" · "+(e.message?:e.javaClass.simpleName))}
      // Publish the accumulated result once, after all seven timeframes finish.
      Thread.sleep(180L)
