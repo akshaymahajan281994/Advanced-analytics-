@@ -107,7 +107,7 @@ class MainActivity:Activity(){
  private var insightsRefreshTask:Runnable?=null
  private var insightsStatus="Search for an NSE stock to begin."
  private var insightsBiasFilter="All"
-  private var insightsSort=prefs.getString("stock_insights_sort","Symbol A–Z")?:"Symbol A–Z"
+  private var insightsSort="Symbol A–Z"
  private var insightsReturnPage="Stock Insights"
  private var source="Upstox API"
  private var page="Home"
