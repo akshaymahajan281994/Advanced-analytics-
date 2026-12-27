@@ -3915,8 +3915,8 @@ private fun homeStockSearch(){
    row.addView(txt("STOCKS LOADED",9f,muted(),true),LinearLayout.LayoutParams(0,-2,1f))
    row.addView(txt(if(!available)"Not loaded" else if(complete)"Complete" else "Incomplete",10f,if(complete)positive() else if(available)accent else muted(),true))
    coverageCard.addView(row)
-   coverageCard.addView(txt(if(!available)"0 / — · Instrument list not downloaded" else "$loaded / $total",20f,ink(),true).apply{setPadding(0,dp(4),0,dp(2))})
-   coverageCard.addView(txt(if(!available)"Load the selected index constituents to see coverage." else "$pct% of expected constituents available",9f,muted()))
+   coverageCard.addView(txt(if(!available)"0 / — stocks" else "$loaded / $total stocks",14f,ink(),true).apply{setPadding(0,dp(3),0,dp(1))})
+   coverageCard.addView(txt(if(!available)"Instrument list not downloaded" else "$pct% of expected stocks loaded",9f,muted()))
    val track=View(this).apply{background=GradientDrawable().apply{setColor(paletteColors().divider);cornerRadius=dp(5).toFloat()}}
    val fill=View(this).apply{background=GradientDrawable().apply{setColor(if(complete)positive() else accent);cornerRadius=dp(5).toFloat()}}
    val frame=FrameLayout(this).apply{addView(track,FrameLayout.LayoutParams(-1,dp(6)));addView(fill,FrameLayout.LayoutParams(0,dp(6)))}
