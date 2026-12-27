@@ -111,6 +111,7 @@ class MainActivity:Activity(){
   private var insightsUniverseScanRunning=false
   private var insightsUniverseScanStocks:List<Stock> = emptyList()
   private var insightsUniverseScanIndex=0
+  @Volatile private var insightsUniverseScanDone:java.util.concurrent.CountDownLatch?=null
  private var insightsReturnPage="Stock Insights"
  private var source="Upstox API"
  private var page="Home"
@@ -3983,38 +3984,49 @@ private fun homeStockSearch(){
    if(all.size>shown.size)content.addView(txt("Showing first "+shown.size+" stocks. Use search above to find any of the "+all.size+".",9f,muted()).apply{setPadding(dp(2),dp(4),dp(2),dp(8))})
   }
     private fun startStockInsightsUniverseScan(){
-   if(insightsUniverseScanRunning||insightsLoading)return
-   if(TokenVault.read(this).isNullOrBlank()){toast("Connect Upstox first.");render("Settings");return}
-   val stocks=stockInsightsUniverse(insightsUniverse);if(stocks.isEmpty()){toast("Load the selected stock universe first.");return}
-   insightsUniverseScanStocks=stocks
-   insightsUniverseScanIndex=prefs.getInt("pattern_insights_offset_"+insightsUniverse,0).coerceIn(0,stocks.size)
-   if(insightsUniverseScanIndex>=stocks.size)insightsUniverseScanIndex=0
-   insightsUniverseScanRunning=true
-   prefs.edit().putBoolean("pattern_insights_running_"+insightsUniverse,true).putLong("pattern_insights_completed_"+insightsUniverse,0L).apply()
-   scanNextStockInsights()
-  }
-  private fun scanNextStockInsights(){
-   if(!insightsUniverseScanRunning)return
-   if(insightsUniverseScanIndex>=insightsUniverseScanStocks.size){
-    insightsUniverseScanRunning=false
-    prefs.edit().putBoolean("pattern_insights_running_"+insightsUniverse,false).putInt("pattern_insights_offset_"+insightsUniverse,0).putLong("pattern_insights_completed_"+insightsUniverse,System.currentTimeMillis()).apply()
-    if(page=="Stock Insights")render("Stock Insights")
-    return
-   }
-   val stock=insightsUniverseScanStocks[insightsUniverseScanIndex]
-   insightsStatus="Analysing "+stock.symbol+" · "+(insightsUniverseScanIndex+1)+" / "+insightsUniverseScanStocks.size
-   startStockInsightsScan(stock,false){frames->
-    val verdict=stockInsightsVerdict(frames);val successful=frames.count{it.error==null}
-    val label=if(successful<5)"PENDING" else when(verdict.bias){"BULLISH"->"BULLISH";"BEARISH"->"BEARISH";else->"MIXED / NEUTRAL"}
-    val key="pattern_insights_results_"+insightsUniverse
-    val results=runCatching{org.json.JSONObject(prefs.getString(key,"{}")?:"{}")}.getOrDefault(org.json.JSONObject())
-    results.put(stock.symbol.uppercase(Locale.US),org.json.JSONObject().put("bias",label).put("higher_score",verdict.higherScore).put("lower_score",verdict.lowerScore).put("successful_timeframes",successful).put("updated_at",System.currentTimeMillis()))
-    insightsUniverseScanIndex++
-    prefs.edit().putString(key,results.toString()).putInt("pattern_insights_offset_"+insightsUniverse,insightsUniverseScanIndex).apply()
-    if(page=="Stock Insights")render("Stock Insights")
-    scanNextStockInsights()
-   }
-  }
+ if(insightsUniverseScanRunning||PatternScanForegroundService.isRunning())return
+ if(TokenVault.read(this).isNullOrBlank()){toast("Connect Upstox first.");render("Settings");return}
+ val stocks=stockInsightsUniverse(insightsUniverse)
+ if(stocks.isEmpty()){toast("Load the selected stock universe first.");return}
+ insightsUniverseScanStocks=stocks
+ val savedOffset=prefs.getInt("pattern_insights_offset_"+insightsUniverse,0).coerceIn(0,stocks.size)
+ insightsUniverseScanIndex=if(savedOffset>=stocks.size)0 else savedOffset
+ insightsUniverseScanRunning=true
+ val done=java.util.concurrent.CountDownLatch(1)
+ insightsUniverseScanDone=done
+ prefs.edit().putBoolean("pattern_insights_running_"+insightsUniverse,true).putLong("pattern_insights_completed_"+insightsUniverse,0L).apply()
+ PatternScanForegroundService.start(this){
+  try{scanNextStockInsights();done.await(4,java.util.concurrent.TimeUnit.HOURS)}
+  catch(e:InterruptedException){Thread.currentThread().interrupt();recordAppLog("Stock Insights background scan interrupted · "+insightsUniverse)}
+  finally{insightsUniverseScanDone=null}
+ }
+}
+private fun scanNextStockInsights(){
+ if(!insightsUniverseScanRunning)return
+ if(insightsUniverseScanIndex>=insightsUniverseScanStocks.size){
+  insightsUniverseScanRunning=false
+  prefs.edit().putBoolean("pattern_insights_running_"+insightsUniverse,false).putInt("pattern_insights_offset_"+insightsUniverse,0).putLong("pattern_insights_completed_"+insightsUniverse,System.currentTimeMillis()).apply()
+  insightsUniverseScanDone?.countDown()
+  PatternScanForegroundService.updateProgress(this,"Seven-timeframe analysis complete · "+insightsUniverseScanStocks.size+" stocks")
+  if(page=="Stock Insights")render("Stock Insights")
+  return
+ }
+ val stock=insightsUniverseScanStocks[insightsUniverseScanIndex]
+ val progressText="Analysing "+stock.symbol+" · "+(insightsUniverseScanIndex+1)+" / "+insightsUniverseScanStocks.size
+ insightsStatus=progressText
+ PatternScanForegroundService.updateProgress(this,progressText)
+ startStockInsightsScan(stock,false){frames->
+  val verdict=stockInsightsVerdict(frames);val successful=frames.count{it.error==null}
+  val label=if(successful<5)"PENDING" else when(verdict.bias){"BULLISH"->"BULLISH";"BEARISH"->"BEARISH";else->"MIXED / NEUTRAL"}
+  val key="pattern_insights_results_"+insightsUniverse
+  val results=runCatching{org.json.JSONObject(prefs.getString(key,"{}")?:"{}")}.getOrDefault(org.json.JSONObject())
+  results.put(stock.symbol.uppercase(Locale.US),org.json.JSONObject().put("bias",label).put("higher_score",verdict.higherScore).put("lower_score",verdict.lowerScore).put("successful_timeframes",successful).put("updated_at",System.currentTimeMillis()))
+  insightsUniverseScanIndex++
+  prefs.edit().putString(key,results.toString()).putInt("pattern_insights_offset_"+insightsUniverse,insightsUniverseScanIndex).apply()
+  if(page=="Stock Insights")render("Stock Insights")
+  scanNextStockInsights()
+ }
+}
 private fun stockInsightsDashboard(){
    val universe=stockInsightsUniverse(insightsUniverse)
    val result=runCatching{org.json.JSONArray(prefs.getString("scan_results_"+insightsUniverse+"_days","[]")?:"[]")}.getOrDefault(org.json.JSONArray())
@@ -4027,7 +4039,9 @@ private fun stockInsightsDashboard(){
    val data=all.map{stock->val saved=patternResults.optJSONObject(stock.symbol.uppercase(Locale.US));stock to (saved?.optString("bias")?.takeIf{it in setOf("BULLISH","BEARISH","MIXED / NEUTRAL")}?:"PENDING")}
    val bull=data.count{it.second=="BULLISH"};val bear=data.count{it.second=="BEARISH"};val mixed=data.count{it.second=="MIXED / NEUTRAL"};val pending=data.count{it.second=="PENDING"};val analysed=all.size-pending
    val completed=prefs.getLong("pattern_insights_completed_"+insightsUniverse,0L)
-   val active=insightsUniverseScanRunning||prefs.getBoolean("pattern_insights_running_"+insightsUniverse,false)
+   val serviceRunning=PatternScanForegroundService.isRunning()
+    val savedRunning=prefs.getBoolean("pattern_insights_running_"+insightsUniverse,false)
+    val active=insightsUniverseScanRunning||serviceRunning
    premiumHero("Market-wide pattern bias","Seven-timeframe chart pattern analysis",analysed.toString(),"ANALYSED")
    distributionCard("PATTERN BIAS DISTRIBUTION",all.size,listOf(Triple("Bullish",bull,positive()),Triple("Bearish",bear,negative()),Triple("Mixed / Neutral",mixed,muted()),Triple("Pending",pending,accent)))
    val progress=LinearLayout(this).apply{orientation=1;setPadding(dp(11),dp(7),dp(11),dp(7));background=glassPanel(panel(),12)}
@@ -4035,7 +4049,8 @@ private fun stockInsightsDashboard(){
    progress.addView(txt("$analysed / ${all.size} stocks analysed",11f,ink(),true).apply{setPadding(0,dp(2),0,dp(3))})
    val track=View(this).apply{background=shape(paletteColors().divider)};val fill=View(this).apply{background=shape(positive())};val bar=FrameLayout(this).apply{addView(track,FrameLayout.LayoutParams(-1,dp(5)));addView(fill,FrameLayout.LayoutParams(0,dp(5)))}
    bar.post{fill.layoutParams=FrameLayout.LayoutParams((bar.width*(if(all.isEmpty())0 else analysed*100/all.size)/100f).toInt(),dp(5))};progress.addView(bar);content.addView(progress,LinearLayout.LayoutParams(-1,-2).apply{bottomMargin=dp(7)})
-   val action=btn(if(active)"Pattern analysis running…" else "Analyse all stocks · 7 timeframes",true){if(!active){insightsUniverseScanIndex=0;prefs.edit().putInt("pattern_insights_offset_"+insightsUniverse,0).putString("pattern_insights_results_"+insightsUniverse,"{}").apply();startStockInsightsUniverseScan()}}
+   val actionLabel=when{active->"Pattern analysis running…";savedRunning->"Resume analysis · 7 timeframes";completed>0->"↻  Analyse all stocks · 7 timeframes";else->"Analyse all stocks · 7 timeframes"}
+    val action=btn(actionLabel,true){if(!active){if(!savedRunning){insightsUniverseScanIndex=0;prefs.edit().putInt("pattern_insights_offset_"+insightsUniverse,0).putString("pattern_insights_results_"+insightsUniverse,"{}").apply()}startStockInsightsUniverseScan()}}
    action.isEnabled=!active;content.addView(action,LinearLayout.LayoutParams(-1,dp(40)).apply{bottomMargin=dp(7)})
    val search=EditText(this).apply{hint="Search stock symbol";isSingleLine=true;textSize=12f;setTextColor(ink());setHintTextColor(muted());inputType=InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_CAP_CHARACTERS;setPadding(dp(12),dp(7),dp(12),dp(7));background=shape(panel())}
    content.addView(search,LinearLayout.LayoutParams(-1,dp(42)).apply{bottomMargin=dp(6)})
