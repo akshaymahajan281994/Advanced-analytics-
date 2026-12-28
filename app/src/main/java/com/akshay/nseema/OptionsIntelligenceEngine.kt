@@ -67,7 +67,7 @@ data class OptionsRecommendation(
    "Iron Butterfly"->listOfNotNull(leg(atm-1,"PE","BUY"),leg(atm,"PE","SELL"),leg(atm,"CE","SELL"),leg(atm+1,"CE","BUY")).takeIf{it.size==4}?:return null
    else->return null
   }
-  if(legs.map{it.strike}.distinct().size!=legs.size&&legs.size>1)return null
+  if(legs.map{it.right+":"+it.strike}.distinct().size!=legs.size&&legs.size>1)return null
   return OptionsStrategy(name,legs,spot)
  }
  fun breakevens(strategy:OptionsStrategy):List<Double>{
