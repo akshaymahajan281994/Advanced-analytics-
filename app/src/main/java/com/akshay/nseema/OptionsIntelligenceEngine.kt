@@ -220,81 +220,32 @@ data class OptionsRecommendation(
   }.sortedByDescending{it.score}
  }
  fun backtest(candles:List<OptionCandle>,interval:String,contract:String,expiry:String):String{
-  val bars=candles.sortedBy{it.timestamp}.filter{it.open>0&&it.close>0&&it.high>0&&it.low>0}
+  val bars=candles.sortedBy{it.timestamp}.filter{it.open>0&&it.close>0&&it.high>0&&it.low>0&&it.high>=it.low}
   if(bars.size<2)throw IllegalStateException("At least two valid option candles are required; received "+bars.size+".")
-  val closes=bars.map{it.close}
   val first=bars.first();val last=bars.last()
-  val highest=bars.maxOf{it.high};val lowest=bars.minOf{it.low}
-  val periodReturn=(last.close/first.open-1.0)*100.0
-  // Use intrabar highs and lows; close-only drawdown can understate option risk.
-  var peak=bars.first().high;var maxDrawdown=0.0
-  bars.forEach{bar->
-   peak=max(peak,bar.high)
-   if(peak>0)maxDrawdown=max(maxDrawdown,(peak-bar.low)/peak)
-  }
-  val returns=closes.zipWithNext().mapNotNull{(a,b)->if(a>0&&b>0)b/a-1.0 else null}
+  val move=(last.close/first.open-1.0)*100.0
+  var peak=first.high;var drawdown=0.0
+  bars.forEach{bar->peak=max(peak,bar.high);if(peak>0)drawdown=max(drawdown,(peak-bar.low)/peak)}
+  val returns=bars.map{it.close}.zipWithNext().mapNotNull{(a,b)->if(a>0&&b>0)b/a-1 else null}
   val mean=returns.average().takeIf{it.isFinite()}?:0.0
-  val barVol=if(returns.size>1)kotlin.math.sqrt(returns.sumOf{(it-mean)*(it-mean)}/(returns.size-1))*100.0 else 0.0
+  val volatility=if(returns.size>1)kotlin.math.sqrt(returns.sumOf{(it-mean)*(it-mean)}/(returns.size-1))*100 else 0.0
   val averageVolume=bars.map{it.volume}.filter{it>0}.average().takeIf{it.isFinite()}?:0.0
-  fun ema(end:Int,n:Int):Double{
-   if(end+1<n)return 0.0
-   var value=closes[end+1-n];val alpha=2.0/(n+1)
-   for(i in end+2-n..end)value=alpha*closes[i]+(1-alpha)*value
-   return value
+  val oi=bars.filter{it.openInterest>0}
+  val takeaway=when{
+   move>0->"Premium appreciated over this sample; this alone does not prove a repeatable edge."
+   move<0->"Premium depreciated over this sample; a long-premium position faced adverse direction."
+   else->"Premium was broadly unchanged over this sample."
   }
-  val ema20=ema(bars.lastIndex,20);val ema50=ema(bars.lastIndex,50)
-  val trend=when{last.close>ema20&&ema20>ema50->"Bullish premium structure (close > EMA20 > EMA50)";last.close<ema20&&ema20<ema50->"Bearish premium structure (close < EMA20 < EMA50)";else->"Mixed / sideways premium structure"}
-  val expiryCandle=bars.last().timestamp.startsWith(expiry)
-  data class Trade(val pct:Double)
-  val trades=mutableListOf<Trade>();var entry:Double?=null;val friction=0.0015
-  for(i in 50 until bars.lastIndex){
-   val fast=ema(i,20);val slow=ema(i,50);val previousFast=ema(i-1,20);val previousSlow=ema(i-1,50)
-   if(entry==null&&previousFast<=previousSlow&&fast>slow)entry=bars[i+1].open*(1+friction)
-   else if(entry!=null&&previousFast>=previousSlow&&fast<slow){
-    val exit=bars[i+1].open*(1-friction);trades.add(Trade((exit/entry-1)*100));entry=null
-   }
-  }
-  if(entry!=null)trades.add(Trade((last.close*(1-friction)/entry-1)*100))
-  fun stats(list:List<Trade>):String{
-   if(list.isEmpty())return "No completed crossover trades in this sample."
-   val wins=list.filter{it.pct>0};val losses=list.filter{it.pct<=0}
-   val grossWin=wins.sumOf{it.pct};val grossLoss=kotlin.math.abs(losses.sumOf{it.pct})
-   val factor=if(grossLoss>0)grossWin/grossLoss else Double.POSITIVE_INFINITY
-   var equity=1.0;var highWater=1.0;var drawdown=0.0
-   list.forEach{equity*=1+it.pct/100;highWater=max(highWater,equity);drawdown=max(drawdown,(highWater-equity)/highWater)}
-   return "Trades "+list.size+" · Win rate "+String.format(Locale.US,"%.1f%%",wins.size*100.0/list.size)+
-    "\nNet compounded "+String.format(Locale.US,"%+.2f%%",(equity-1)*100)+" · Profit factor "+
-    (if(factor.isInfinite())"∞" else String.format(Locale.US,"%.2f",factor))+" · Trade drawdown "+String.format(Locale.US,"%.2f%%",drawdown*100)
-  }
-  val trainAndTest=if(trades.isEmpty())"Zero EMA20/50 crossover trades occurred in this sample. The descriptive premium-history review remains valid; no trade-performance claim is made." else{
-   val split=if(trades.size>=2)(trades.size*0.7).toInt().coerceIn(1,trades.size-1) else trades.size
-   "WALK-FORWARD TRAIN\n"+stats(trades.take(split))+"\n\nOUT-OF-SAMPLE TEST\n"+stats(trades.drop(split))
-  }
-  val monteCarlo=if(trades.size<2)"Monte Carlo skipped: fewer than two completed trades; no meaningful trade-return distribution." else{
-   val random=Random(227);val paths=10000;val samples=DoubleArray(paths)
-   repeat(paths){index->var equity=1.0;repeat(trades.size){equity*=1+trades[random.nextInt(trades.size)].pct/100};samples[index]=(equity-1)*100}
-   samples.sort()
-   "10,000 bootstrap paths · 5th percentile "+String.format(Locale.US,"%+.2f%%",samples[499])+
-    " · Median "+String.format(Locale.US,"%+.2f%%",samples[5000])+" · 95th percentile "+String.format(Locale.US,"%+.2f%%",samples[9499])
-  }
-  val sampleVerdict=when{
-   bars.size<51->"INSUFFICIENT SAMPLE · "+bars.size+" candles; at least 51 are required before EMA20/50 crossover testing can begin. No trade-performance conclusion is drawn."
-   trades.isEmpty()->"NO SIGNAL · Enough candles were available, but no completed EMA20/50 crossover trade was generated."
-   else->"TESTED · "+trades.size+" crossover trade(s) evaluated; inspect out-of-sample results before judging the method."
-  }
-  val dataQuality=if(expiryCandle)"Expiry-day candle is present." else "Expiry-day candle is missing; series ends "+last.timestamp+"."
-  return "HISTORICAL TAKEAWAY\\n"+sampleVerdict+
-   "\\nPremium moved "+String.format(Locale.US,"%+.1f%%",periodReturn)+" across "+bars.size+" candles. "+
-   (if(periodReturn>0)"The option premium rose over this sample; that alone does not establish a repeatable trading edge." else if(periodReturn<0)"The option premium fell over this sample; a long-premium position would have faced adverse direction." else "The option premium was broadly unchanged over this sample.")+
-   "\\n\\nKEY RISK & DATA\\nPeak-to-trough intrabar drawdown "+String.format(Locale.US,"%.1f%%",maxDrawdown*100)+
-   " · premium range ₹"+String.format(Locale.US,"%.2f",lowest)+"–₹"+String.format(Locale.US,"%.2f",highest)+
-   " · per-candle volatility "+String.format(Locale.US,"%.1f%%",barVol)+
-   "\\n"+dataQuality+
-   "\\nHistorical OI "+(if(bars.any{it.openInterest>0})"available · first "+String.format(Locale.US,"%.0f",bars.first{it.openInterest>0}.openInterest)+" / last "+String.format(Locale.US,"%.0f",bars.last{it.openInterest>0}.openInterest) else "not supplied")+
-   " · Historical IV/Greeks not supplied by this candle endpoint."+
-   "\\n\\nEMA20/50 TEST\\n"+trainAndTest+
-   "\\n\\nMONTE CARLO\\n"+monteCarlo+
-   "\\n\\nCONTRACT · "+contract+" · EXPIRY "+expiry+" · "+interval+
-   "\\nActual expired-contract OHLC only. Signals use completed candles, next-candle open execution and estimated 0.15% friction per side. Historical test, not a prediction; last available close is not official settlement."
+  return "CONTRACT REVIEW · "+contract+" · "+expiry+" · "+interval+
+   "\n"+bars.size+" actual candles · "+first.timestamp+" to "+last.timestamp+
+   "\nPremium change "+String.format(Locale.US,"%+.1f%%",move)+" · Range ₹"+
+   String.format(Locale.US,"%.2f",bars.minOf{it.low})+"–₹"+String.format(Locale.US,"%.2f",bars.maxOf{it.high})+
+   "\nIntrabar drawdown "+String.format(Locale.US,"%.1f%%",drawdown*100)+" · Candle volatility "+String.format(Locale.US,"%.1f%%",volatility)+
+   "\n"+takeaway+
+   "\nVolume "+(if(averageVolume>0)String.format(Locale.US,"%.0f avg",averageVolume) else "not reported")+
+   " · OI "+(if(oi.isNotEmpty())String.format(Locale.US,"%.0f → %.0f",oi.first().openInterest,oi.last().openInterest) else "not supplied")+
+   "\nHistorical IV/Greeks · not supplied by this candle endpoint."+
+   "\n\n"+HistoricalStrategyValidator.analyse(bars)+
+   "\n\nDATA LIMITATION · Actual expired-contract OHLC; estimated 0.15% execution friction. This is a single-contract premium-trend validation, not a full replay of historical option-chain recommendations."
  }
 }
