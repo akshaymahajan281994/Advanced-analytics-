@@ -2687,31 +2687,59 @@ private fun homeStockSearch(){
   val interval=when(timeframe){"30 Min"->30;"2 Hour"->2;"4 Hour"->4;else->1}
   return fetch("https://api.upstox.com/v3/historical-candle/intraday/"+encoded+"/"+unit+"/"+interval)
  }
- private fun fetchPatternCandlesWithRetry(request:Request):org.json.JSONArray{
+ private val upstoxPatternRequestLock=Any()
+ @Volatile private var upstoxPatternNextRequestAt=0L
+ @Volatile private var upstoxPatternCooldownUntil=0L
+ private fun parseUpstoxRetryAfter(value:String?):Long?{
+  if(value.isNullOrBlank())return null
+  value.trim().toLongOrNull()?.let{return it.coerceAtLeast(1L)*1000L}
+  return runCatching{
+   val instant=java.time.ZonedDateTime.parse(value,java.time.format.DateTimeFormatter.RFC_1123_DATE_TIME).toInstant()
+   (instant.toEpochMilli()-System.currentTimeMillis()).coerceAtLeast(1000L)
+  }.getOrNull()
+ }
+ private fun fetchPatternCandlesWithRetry(request:Request):org.json.JSONArray=synchronized(upstoxPatternRequestLock){
   var lastError:Exception?=null
-  for(attempt in 0..3){
+  var retryDelayMs=1000L
+  var retryAfterMs:Long?=null
+  var attempt=0
+  while(attempt<4){
+   val now=System.currentTimeMillis()
+   val waitUntil=maxOf(upstoxPatternCooldownUntil,upstoxPatternNextRequestAt)
+   if(waitUntil>now)Thread.sleep(waitUntil-now)
+   upstoxPatternNextRequestAt=System.currentTimeMillis()+350L
    try{
     http.newCall(request).execute().use{response->
      val body=response.body?.string().orEmpty()
      if(response.isSuccessful){
-      return JSONObject(body).optJSONObject("data")?.optJSONArray("candles")
+      return@synchronized JSONObject(body).optJSONObject("data")?.optJSONArray("candles")
        ?:throw IllegalStateException("NO_DATA: Upstox returned no candle array")
      }
      if(response.code==429||response.code>=500){
-      val retryAfter=response.header("Retry-After")?.toLongOrNull()
-      throw IOException("RETRYABLE_HTTP_"+response.code+(retryAfter?.let{" Retry-After "+it}?: ""))
+      retryAfterMs=parseUpstoxRetryAfter(response.header("Retry-After"))
+      if(response.code==429&&retryAfterMs!=null)upstoxPatternCooldownUntil=System.currentTimeMillis()+retryAfterMs!!
+      throw IOException("RETRYABLE_HTTP_"+response.code+(retryAfterMs?.let{" Retry-After "+kotlin.math.ceil(it/1000.0).toLong()}?: ""))
      }
      throw IllegalStateException("HTTP "+response.code+" · "+body.take(180))
     }
    }catch(e:IOException){
     lastError=e
-    if(attempt==3)break
-    val retrySeconds=Regex("Retry-After (\\d+)").find(e.message.orEmpty())?.groupValues?.getOrNull(1)?.toLongOrNull()
-    val delay=retrySeconds?.coerceIn(1,30)?.times(1000L) ?: (600L shl attempt)
+    attempt++
+    if(attempt>=4)break
+    val message=e.message.orEmpty()
+    val isDns=message.contains("Unable to resolve host",true)||message.contains("UnknownHostException",true)
+    val serverWait=retryAfterMs
+    val delay=when{
+     serverWait!=null->serverWait
+     isDns->(10000L shl (attempt-1)).coerceAtMost(60000L)
+     else->retryDelayMs.also{retryDelayMs=(retryDelayMs*2).coerceAtMost(15000L)}
+    }
+    if(isDns)attempt=3
+    if(message.contains("RETRYABLE_HTTP_429"))upstoxPatternCooldownUntil=maxOf(upstoxPatternCooldownUntil,System.currentTimeMillis()+delay)
     Thread.sleep(delay)
    }
   }
-  throw IOException("Upstox request failed after 4 attempts: "+(lastError?.message?:"network error"),lastError)
+  throw IOException("Upstox request failed after "+(attempt+1)+" attempts: "+(lastError?.message?:"network error"),lastError)
  }
 
  private fun refreshDevelopingPatternSetups(token:String, provisionalSetups:List<PatternTradeSetup>, instrumentBySymbol:Map<String,String>):Map<String,PatternTradeSetup?> {
