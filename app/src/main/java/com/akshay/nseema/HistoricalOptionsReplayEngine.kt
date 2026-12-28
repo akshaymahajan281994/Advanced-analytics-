@@ -95,7 +95,7 @@ object HistoricalOptionsReplayEngine {
         }
         fun makeLeg(right:String,action:String,strike:Double,time:String):PositionLeg? {
             val series=contracts[right+":"+strike]?:return null
-            val price=quote(series,time)?.close?.takeIf{it>0}?:return null
+            val price=series.candles.firstOrNull{it.timestamp==time}?.open?.takeIf{it>0}?:return null
             return PositionLeg(right,action,strike,price,quantityLots,series.lotSize)
         }
         for(i in 51 until underlying.lastIndex){
@@ -127,6 +127,7 @@ object HistoricalOptionsReplayEngine {
                 prevFast>=prevSlow&&fast<slow->"BEARISH"
                 else->null
             }?:continue
+            val entryTime=underlying[i+1].timestamp
             val strikes=contracts.values.map{it.strike}.distinct().sorted()
             val atm=strikes.minByOrNull{abs(it-bar.close)}?:continue
             val atmIndex=strikes.indexOf(atm)
@@ -140,21 +141,21 @@ object HistoricalOptionsReplayEngine {
             val rangeRegime=trendGap<0.004&&recentRange<0.045
             val expansionRegime=recentRange>=0.025
             if(signal=="BULLISH"){
-                add("Long Call",makeLeg("CE","BUY",atm,time))
-                if(upper!=null)add("Bull Call Debit Spread",makeLeg("CE","BUY",atm,time),makeLeg("CE","SELL",upper,time))
-                if(lower!=null)add("Bull Put Credit Spread",makeLeg("PE","BUY",lower,time),makeLeg("PE","SELL",atm,time))
+                add("Long Call",makeLeg("CE","BUY",atm,entryTime))
+                if(upper!=null)add("Bull Call Debit Spread",makeLeg("CE","BUY",atm,entryTime),makeLeg("CE","SELL",upper,entryTime))
+                if(lower!=null)add("Bull Put Credit Spread",makeLeg("PE","BUY",lower,entryTime),makeLeg("PE","SELL",atm,entryTime))
             }else{
-                add("Long Put",makeLeg("PE","BUY",atm,time))
-                if(lower!=null)add("Bear Put Debit Spread",makeLeg("PE","BUY",atm,time),makeLeg("PE","SELL",lower,time))
-                if(upper!=null)add("Bear Call Credit Spread",makeLeg("CE","BUY",upper,time),makeLeg("CE","SELL",atm,time))
+                add("Long Put",makeLeg("PE","BUY",atm,entryTime))
+                if(lower!=null)add("Bear Put Debit Spread",makeLeg("PE","BUY",atm,entryTime),makeLeg("PE","SELL",lower,entryTime))
+                if(upper!=null)add("Bear Call Credit Spread",makeLeg("CE","BUY",upper,entryTime),makeLeg("CE","SELL",atm,entryTime))
             }
             if(expansionRegime){
-                add("Long Straddle",makeLeg("CE","BUY",atm,time),makeLeg("PE","BUY",atm,time))
-                if(lower!=null&&upper!=null)add("Long Strangle",makeLeg("PE","BUY",lower,time),makeLeg("CE","BUY",upper,time))
+                add("Long Straddle",makeLeg("CE","BUY",atm,entryTime),makeLeg("PE","BUY",atm,entryTime))
+                if(lower!=null&&upper!=null)add("Long Strangle",makeLeg("PE","BUY",lower,entryTime),makeLeg("CE","BUY",upper,entryTime))
             }
             if(rangeRegime&&lower!=null&&upper!=null&&lower2!=null&&upper2!=null){
-                add("Iron Condor",makeLeg("PE","BUY",lower2,time),makeLeg("PE","SELL",lower,time),makeLeg("CE","SELL",upper,time),makeLeg("CE","BUY",upper2,time))
-                add("Iron Butterfly",makeLeg("PE","BUY",lower,time),makeLeg("PE","SELL",atm,time),makeLeg("CE","SELL",atm,time),makeLeg("CE","BUY",upper,time))
+                add("Iron Condor",makeLeg("PE","BUY",lower2,entryTime),makeLeg("PE","SELL",lower,entryTime),makeLeg("CE","SELL",upper,entryTime),makeLeg("CE","BUY",upper2,entryTime))
+                add("Iron Butterfly",makeLeg("PE","BUY",lower,entryTime),makeLeg("PE","SELL",atm,entryTime),makeLeg("CE","SELL",atm,entryTime),makeLeg("CE","BUY",upper,entryTime))
             }
             candidates.forEach{(name,legs)->
                 val debit=legs.filter{it.action=="BUY"}.sumOf{it.entry*it.quantity*it.lotSize}
@@ -167,10 +168,13 @@ object HistoricalOptionsReplayEngine {
                         val putWidth=abs(legs[1].strike-legs[0].strike);val callWidth=abs(legs[3].strike-legs[2].strike)
                         max(1.0,max(putWidth,callWidth)*legs.first().lotSize*quantityLots-(credit-debit))
                     }
-                    "Iron Butterfly"->max(1.0,width*legs.first().lotSize*quantityLots-(credit-debit))
+                    "Iron Butterfly"->{
+                        val wing=max(abs(legs[1].strike-legs[0].strike),abs(legs[3].strike-legs[2].strike))
+                        max(1.0,wing*legs.first().lotSize*quantityLots-(credit-debit))
+                    }
                     else->max(1.0,debit-credit)
                 }
-                open+=Position(name,signal,i,bar.close,legs,maxLoss)
+                open+=Position(name,signal,i+1,underlying[i+1].open,legs,maxLoss)
             }
         }
         if(underlying.isNotEmpty()){
