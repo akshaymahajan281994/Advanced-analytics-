@@ -54,7 +54,7 @@ object HistoricalStrategyResearchEngine {
    val verdict=when{
     agg.expiries<4->"INSUFFICIENT EXPIRY COVERAGE"
     agg.trades.size<20->"LOW SAMPLE · exploratory only"
-    m.second<=0.0||m.third<=1.0->"NO DEMONSTRATED EDGE"
+    m[1]<=0.0||m[2]<=1.0->"NO DEMONSTRATED EDGE"
     else->"POSITIVE HOLDOUT EVIDENCE · not a forecast"
    }
    Evidence(strategy,timeframe,agg.expiries,m[0].toInt(),m[3].toInt(),m[4].toInt(),m[5],m[1],m[2],m[6],m[7],verdict)
