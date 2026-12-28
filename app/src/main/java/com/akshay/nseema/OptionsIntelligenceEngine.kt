@@ -278,4 +278,4 @@ data class OptionsRecommendation(
    "\n"+monteCarlo+
    "\n\nMethod: actual expired-contract OHLC; long-premium EMA20/50 signals on completed candles; next-candle open execution; estimated 0.15% friction per side. Premium review is descriptive, not a prediction. Last available close is not represented as official exchange settlement."
  }
- 
+}
