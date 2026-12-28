@@ -3937,7 +3937,7 @@ private fun homeStockSearch(){
       Frame("1 Hour","hours",1,today.minusDays(89),80),
       Frame("30 Min","minutes",30,today.minusDays(89),80)
      )
-     val readings=mutableListOf<TimeframeReading>()
+     val readings=mutableListOf<OptionsIntelligenceEngine.TimeframeReading>()
      var dailySnapshot:TechnicalIndicators.Snapshot?=null
      var selectedPattern:Triple<String,String,String>?=null
      var selectedQuality:Int?=null
@@ -3965,7 +3965,7 @@ private fun homeStockSearch(){
        else->50
       }
       val bias=when{score>=60->"Bullish";score<=40->"Bearish";else->"Neutral"}
-      readings+=TimeframeReading(frame.label,bias,score,batch.candles.last().timestamp.toString(),candles.size)
+      readings+=OptionsIntelligenceEngine.TimeframeReading(frame.label,bias,score,batch.candles.last().timestamp.toString(),candles.size)
       if(frame.label=="Daily"){
        dailySnapshot=TechnicalIndicators.snapshot(candles)
        val detections=PatternScanAdapter.detect(stock.symbol,"Daily",batch,close,includeAwayFromTrigger=true)
