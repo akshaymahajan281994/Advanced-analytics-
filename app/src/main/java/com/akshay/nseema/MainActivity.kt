@@ -3910,6 +3910,7 @@ private fun homeStockSearch(){
   private var fnoChainLoading=false
   private var fnoChainStatus=""
   private var fnoChainRows:org.json.JSONArray=org.json.JSONArray()
+  private var fnoPreviousChainRows:org.json.JSONArray?=null
   private var fnoChainLoadedFor=""
 
   private fun fnoStocksPage(){
@@ -4006,7 +4007,11 @@ private fun homeStockSearch(){
      val expiries=if(fnoExpiries.isEmpty())FnoUniverseRepository.fetchOptionExpiries(token,stock.underlyingKey) else fnoExpiries
      val chosen=expiry?.takeIf{it in expiries}?:fnoSelectedExpiry.takeIf{it in expiries}?:expiries.firstOrNull().orEmpty()
      val rows=if(chosen.isNotBlank())FnoUniverseRepository.fetchOptionChain(token,stock.underlyingKey,chosen) else org.json.JSONArray()
+     val snapshotKey="options_chain_snapshot_"+stock.symbol+"_"+chosen
+     val previousSnapshot=prefs.getString(snapshotKey,null)
+     if(rows.length()>0)prefs.edit().putString(snapshotKey,rows.toString()).putLong(snapshotKey+"_time",System.currentTimeMillis()).apply()
      runOnUiThread{
+      fnoPreviousChainRows=previousSnapshot?.let{runCatching{org.json.JSONArray(it)}.getOrNull()}
       fnoExpiries=expiries;fnoSelectedExpiry=chosen;fnoChainRows=rows
       fnoChainLoadedFor=stock.symbol+"|"+chosen
       fnoChainStatus=if(rows.length()>0)"Live chain updated · "+rows.length()+" strikes" else "No option-chain data returned for selected expiry."
@@ -4087,6 +4092,14 @@ private fun homeStockSearch(){
     }
     content.addView(metricRow,LinearLayout.LayoutParams(-1,-2).apply{bottomMargin=dp(7)})
     card("OPEN INTEREST LEVELS","Highest Call OI · "+money(maxCallStrike)+" ("+fnoCompact(maxCallOi)+")\nHighest Put OI · "+money(maxPutStrike)+" ("+fnoCompact(maxPutOi)+")")
+    val insightReport=OptionChainAnalysisEngine.analyse(chain,fnoPreviousChainRows,spot,fnoSelectedExpiry)
+    heading("OPTIONS INTELLIGENCE","Positioning, unwinding, expected range and market scenarios")
+    card("MARKET VIEW · "+insightReport.bias,insightReport.marketView)
+    card("OI BUILD-UP & UNWINDING",insightReport.positioning)
+    card("SUPPORT & RESISTANCE",insightReport.levels)
+    card("EXPECTED EXPIRY RANGE",insightReport.expectedRange)
+    card("SCENARIO ANALYSIS",insightReport.scenarios)
+    card("READING THE SIGNAL",insightReport.caveats)
     heading("Option Chain","Call and put quotes · "+fnoSelectedExpiry)
     val header=LinearLayout(this).apply{orientation=0;gravity=Gravity.CENTER_VERTICAL;setPadding(dp(5),dp(7),dp(5),dp(7));background=glassPanel(panel(),9)}
     header.addView(txt("CALL · LTP / OI / IV",8f,negative(),true),LinearLayout.LayoutParams(0,-2,1f))
