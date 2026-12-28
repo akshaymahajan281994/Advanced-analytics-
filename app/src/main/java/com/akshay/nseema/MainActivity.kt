@@ -4524,6 +4524,8 @@ private fun homeStockSearch(){
     1->{
      card("HISTORICAL RESEARCH DATABASE","Download actual expired option and underlying candles across up to 12 completed expiries. Data and validated results are saved locally on this device.")
      content.addView(btn("Download + analyse historical expiries  ›",true){runOptionsHistoricalReview(stock,researchSpot)})
+     if(researchStore.savedExpiryCount(stock.symbol)>0)
+      content.addView(btn("Reanalyse saved historical data  ›",false){runSavedOptionsResearch(stock)})
      card("MULTI-LEG WALK-FORWARD TEST","The engine compares debit spreads, credit spreads, long premium structures, Iron Condors and Iron Butterflies. Strategy selection uses the earlier 70% of each expiry; the later 30% is held out for evaluation.")
      card("SAVED DATA",""+researchStore.savedExpiryCount(stock.symbol)+" expiries · "+researchStore.savedCandleCount(stock.symbol)+" actual option candles · "+storedEvidence.size+" strategy evidence records.")
      card("LIVE SELECTION RULE","Only a strategy with at least 4 expiry samples, 20 holdout trades, positive expectancy and profit factor above 1 can qualify. Otherwise the app displays NO TRADE. Historical results are not guarantees.")
@@ -4748,6 +4750,45 @@ private fun homeStockSearch(){
     }.setNegativeButton("Cancel",null).show()
   }
 
+
+  private fun runSavedOptionsResearch(stock:FnoEquity){
+   val store=HistoricalResearchStore(this)
+   val expiries=store.savedExpiryDates(stock.symbol)
+   if(expiries.isEmpty()){toast("No saved historical option data for "+stock.symbol);return}
+   val progress=android.app.ProgressDialog(this).apply{
+    setTitle(stock.symbol+" · Saved research")
+    setProgressStyle(android.app.ProgressDialog.STYLE_HORIZONTAL);setMax(expiries.size*2);setProgress(0)
+    setMessage("Loading saved historical candles…");setCancelable(false);show()
+   }
+   thread(name="Options-Saved-Research"){
+    try{
+     val samples=mutableListOf<HistoricalStrategyResearchEngine.ExpirySample>()
+     var done=0
+     expiries.forEach{expiry->
+      listOf("INTRADAY","POSITIONAL").forEach{timeframe->
+       val underlying=store.loadUnderlying(stock.symbol,expiry,timeframe)
+       val contracts=store.loadContracts(stock.symbol,expiry,timeframe)
+       if(underlying.size>=100&&contracts.size>=4)
+        samples+=HistoricalStrategyResearchEngine.ExpirySample(expiry,timeframe,underlying,contracts)
+       done++
+       runOnUiThread{if(progress.isShowing){progress.progress=done;progress.setMessage("Replaying saved data · "+expiry+" · "+timeframe)}}
+      }
+     }
+     val report=HistoricalStrategyResearchEngine.validate(samples)
+     store.saveEvidence(stock.symbol,report.evidence)
+     runOnUiThread{
+      progress.dismiss()
+      if(!isFinishing){
+       themedDialog().setTitle(stock.symbol+" · Saved multi-leg research")
+        .setMessage("Loaded "+samples.size+" expiry/timeframe datasets from local storage.\n\n"+HistoricalStrategyResearchEngine.format(report))
+        .setPositiveButton("Done"){_,_->render("Options Research Lab")}.show()
+      }
+     }
+    }catch(e:Exception){
+     runOnUiThread{progress.dismiss();if(!isFinishing)themedDialog().setTitle("Saved research failed").setMessage(e.message?:e.javaClass.simpleName).setPositiveButton("OK",null).show()}
+    }
+   }
+  }
 
   private fun stockInsightsUniverse(universe:String=insightsUniverse):List<Stock>{
    val map=linkedMapOf<String,Stock>()
