@@ -107,15 +107,16 @@ object HistoricalOptionsReplayEngine {
                 if(!complete){stillOpen+=position;return@forEach}
                 val current=pnl(position.legs,marks)
                 val age=i-position.entryIndex
-                val adverse=mutableMapOf<String,Double>();val favourable=mutableMapOf<String,Double>()
+                val adverse=mutableMapOf<String,Double>()
                 position.legs.forEach{leg->
                     val q=quote(contracts[leg.right+":"+leg.strike]!!,time)!!
                     val key=leg.right+":"+leg.strike
                     adverse[key]=if(leg.action=="BUY")q.low else q.high
-                    favourable[key]=if(leg.action=="BUY")q.high else q.low
                 }
+                // Stop uses conservative adverse OHLC; target requires a confirmed close,
+                // avoiding optimistic assumptions that separate leg extremes happened together.
                 val stopTouched=pnl(position.legs,adverse)<=-position.maxLoss*stopRiskMultiple
-                val targetTouched=pnl(position.legs,favourable)>=position.maxLoss*targetRiskMultiple
+                val targetTouched=current>=position.maxLoss*targetRiskMultiple
                 val reason=when{stopTouched->"STOP (conservative adverse OHLC)";targetTouched->"TARGET (favourable OHLC)";age>=maxHoldBars->"TIME EXIT";i==underlying.lastIndex-1->"END OF SAMPLE";else->null}
                 if(reason==null)stillOpen+=position else closePosition(position,i,reason,marks,bar.close)
             }
