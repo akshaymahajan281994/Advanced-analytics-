@@ -82,7 +82,8 @@ object HistoricalStrategyResearchEngine {
   val base=metrics(trades);val wins=trades.count{it.pnl>0};val losses=trades.count{it.pnl<0}
   var equity=0.0;var peak=0.0;var dd=0.0
   trades.sortedBy{it.exitTime}.forEach{equity+=it.pnl;peak=maxOf(peak,equity);dd=maxOf(dd,peak-equity)}
-  return listOf(base.first.toDouble(),base.second,base.third,wins.toDouble(),losses.toDouble(),
+  val holdoutExpectancy=if(trades.isEmpty())0.0 else trades.map{it.pnl}.average()
+  return listOf(base.first.toDouble(),holdoutExpectancy,base.third,wins.toDouble(),losses.toDouble(),
    if(trades.isEmpty())0.0 else wins*100.0/trades.size,trades.sumOf{it.pnl},dd)
  }
  private fun max(a:Double,b:Double)=if(a>b)a else b
