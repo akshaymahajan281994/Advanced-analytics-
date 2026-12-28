@@ -50,6 +50,7 @@ class HistoricalResearchStore(context:Context):SQLiteOpenHelper(context.applicat
  fun saveEvidence(underlying:String,evidence:List<HistoricalStrategyResearchEngine.Evidence>){
   val db=writableDatabase;db.beginTransaction()
   try{
+   db.delete("strategy_evidence","underlying=?",arrayOf(underlying))
    evidence.forEach{e->
     val v=ContentValues().apply{
      put("underlying",underlying);put("timeframe",e.timeframe);put("strategy",e.strategy);put("expiries",e.expiries);put("trades",e.trades)
