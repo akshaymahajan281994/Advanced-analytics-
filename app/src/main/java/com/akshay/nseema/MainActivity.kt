@@ -3923,60 +3923,89 @@ private fun homeStockSearch(){
   private fun loadFnoUnderlyingContext(stock:FnoEquity){
    if(fnoUnderlyingContextFor==stock.symbol||fnoUnderlyingContextLoading)return
    val token=TokenVault.read(this)
-   if(token.isNullOrBlank()){fnoUnderlyingContextError="Connect Upstox to load completed daily candles.";return}
+   if(token.isNullOrBlank()){fnoUnderlyingContextError="Connect Upstox to load completed multi-timeframe candles.";return}
    fnoUnderlyingContextLoading=true;fnoUnderlyingContextError=""
-   thread(name="Fno-Underlying-Technical-Context"){
+   thread(name="Fno-Multi-Timeframe-Context"){
     try{
      val today=LocalDate.now(java.time.ZoneId.of("Asia/Kolkata"))
-     val from=today.minusYears(3)
      val key=java.net.URLEncoder.encode(stock.underlyingKey,"UTF-8")
-     val url="https://api.upstox.com/v3/historical-candle/"+key+"/days/1/"+today+"/"+from
-     val rows=fetchPatternCandlesWithRetry(Request.Builder().url(url).header("Accept","application/json").header("Authorization","Bearer "+token).build())
-     val raw=(0 until rows.length()).mapNotNull{rows.optJSONArray(it)}
-     val batch=PatternScanAdapter.parseCompletedRows(raw,System.currentTimeMillis())
-     if(batch.candles.size<220)throw IllegalStateException("Only "+batch.candles.size+" completed daily candles returned; at least 220 are needed for EMA200 context.")
-     val indicatorCandles=batch.candles.map{TechnicalIndicators.Candle(it.timestamp.toString(),it.open,it.high,it.low,it.close,it.volume)}
-     val snapshot=TechnicalIndicators.snapshot(indicatorCandles)
-     val closes=indicatorCandles.map{it.close}
-     val e20=TechnicalIndicators.emaSeries(closes,20).lastOrNull()
-     val e50=TechnicalIndicators.emaSeries(closes,50).lastOrNull()
-     val e200=TechnicalIndicators.emaSeries(closes,200).lastOrNull()
-     val close=closes.last()
-     val bull=e20!=null&&e50!=null&&e200!=null&&close>e20&&e20>e50&&e50>e200
-     val bear=e20!=null&&e50!=null&&e200!=null&&close<e20&&e20<e50&&e50<e200
-     val trendScore=when{
-      bull->90
-      bear->10
-      e20!=null&&e50!=null&&close>e20&&e20>e50->75
-      e20!=null&&e50!=null&&close<e20&&e20<e50->25
-      e20!=null&&close>e20->60
-      e20!=null&&close<e20->40
-      else->50
-     }
-     val trendLabel=when{bull->"Bullish · price above EMA20/50/200";bear->"Bearish · price below EMA20/50/200";trendScore>=60->"Positive · shorter EMAs aligned";trendScore<=40->"Negative · shorter EMAs aligned";else->"Mixed EMA structure"}
-     val detections=PatternScanAdapter.detect(stock.symbol,"Daily",batch,close,includeAwayFromTrigger=true)
-     val chosen=detections.maxWithOrNull(compareBy<PatternScanAdapter.StockDetection>{
-      when(it.detection.status){
-       ChartPatternEngine.Status.BREAKOUT,ChartPatternEngine.Status.BREAKDOWN->4
-       ChartPatternEngine.Status.READY_TO_BREAK_OUT,ChartPatternEngine.Status.READY_TO_BREAK_DOWN->3
-       ChartPatternEngine.Status.DETECTED->2
-       else->0
+     val now=java.time.OffsetDateTime.now(java.time.ZoneId.of("Asia/Kolkata"))
+     data class Frame(val label:String,val unit:String,val interval:Int,val from:LocalDate,val minimum:Int)
+     val frames=listOf(
+      Frame("Weekly","weeks",1,today.minusYears(3),80),
+      Frame("Daily","days",1,today.minusYears(3),200),
+      Frame("1 Hour","hours",1,today.minusDays(89),80),
+      Frame("30 Min","minutes",30,today.minusDays(89),80)
+     )
+     val readings=mutableListOf<TimeframeReading>()
+     var dailySnapshot:TechnicalIndicators.Snapshot?=null
+     var selectedPattern:Triple<String,String,String>?=null
+     var selectedQuality:Int?=null
+     var selectedAsOf=""
+     frames.forEach{frame->
+      val url="https://api.upstox.com/v3/historical-candle/"+key+"/"+frame.unit+"/"+frame.interval+"/"+today+"/"+frame.from
+      val rows=fetchPatternCandlesWithRetry(Request.Builder().url(url).header("Accept","application/json").header("Authorization","Bearer "+token).build())
+      val raw=(0 until rows.length()).mapNotNull{rows.optJSONArray(it)}
+       .filter{row->PatternTimeframeRules.isCompletedRow(row.optString(0),frame.label,now)}
+      val batch=PatternScanAdapter.parseCompletedRows(raw,System.currentTimeMillis())
+      if(batch.candles.size<frame.minimum)throw IllegalStateException(frame.label+" returned only "+batch.candles.size+" completed candles; "+frame.minimum+" required.")
+      val candles=batch.candles.map{TechnicalIndicators.Candle(it.timestamp.toString(),it.open,it.high,it.low,it.close,it.volume)}
+      val closes=candles.map{it.close}
+      val e20=TechnicalIndicators.emaSeries(closes,20).lastOrNull()
+      val e50=TechnicalIndicators.emaSeries(closes,50).lastOrNull()
+      val e200=if(closes.size>=200)TechnicalIndicators.emaSeries(closes,200).lastOrNull() else null
+      val close=closes.last()
+      val score=when{
+       e20!=null&&e50!=null&&e200!=null&&close>e20&&e20>e50&&e50>e200->90
+       e20!=null&&e50!=null&&e200!=null&&close<e20&&e20<e50&&e50<e200->10
+       e20!=null&&e50!=null&&close>e20&&e20>e50->75
+       e20!=null&&e50!=null&&close<e20&&e20<e50->25
+       e20!=null&&close>e20->60
+       e20!=null&&close<e20->40
+       else->50
       }
-     }.thenBy{it.detection.qualityScore})
-     val candlestick=PatternScanAdapter.detectCandlestick(batch).lastOrNull()
-     val context=if(chosen!=null){
-      val d=chosen.detection
-      val direction=when(d.direction){ChartPatternEngine.Direction.BULLISH->"Bullish";ChartPatternEngine.Direction.BEARISH->"Bearish";else->"Neutral"}
-      OptionsIntelligenceEngine.UnderlyingContext(trendLabel,trendScore,snapshot.rsi14,snapshot.adx14,snapshot.macdHistogram,
-       d.pattern.name.lowercase(Locale.US).split('_').joinToString(" "){it.replaceFirstChar{c->c.uppercase()}},
-       direction,PatternScanAdapter.statusLabel(d.status),d.qualityScore,batch.candles.last().timestamp.toString())
-     }else if(candlestick!=null){
-      val direction=when(candlestick.direction){CandlestickPatternEngine.Direction.BULLISH->"Bullish";CandlestickPatternEngine.Direction.BEARISH->"Bearish";else->"Neutral"}
-      OptionsIntelligenceEngine.UnderlyingContext(trendLabel,trendScore,snapshot.rsi14,snapshot.adx14,snapshot.macdHistogram,
-       "Candlestick · "+candlestick.type.name.lowercase(Locale.US).split('_').joinToString(" "){it.replaceFirstChar{c->c.uppercase()}},
-       direction,if(candlestick.confirmation==CandlestickPatternEngine.Confirmation.CONFIRMED)"Confirmed reversal" else "Awaiting confirmation",
-       candlestick.confidence,batch.candles.last().timestamp.toString())
-     }else OptionsIntelligenceEngine.UnderlyingContext(trendLabel,trendScore,snapshot.rsi14,snapshot.adx14,snapshot.macdHistogram,null,null,null,null,batch.candles.last().timestamp.toString())
+      val bias=when{score>=60->"Bullish";score<=40->"Bearish";else->"Neutral"}
+      readings+=TimeframeReading(frame.label,bias,score,batch.candles.last().timestamp.toString(),candles.size)
+      if(frame.label=="Daily"){
+       dailySnapshot=TechnicalIndicators.snapshot(candles)
+       val detections=PatternScanAdapter.detect(stock.symbol,"Daily",batch,close,includeAwayFromTrigger=true)
+       val chosen=detections.maxWithOrNull(compareBy<PatternScanAdapter.StockDetection>{
+        when(it.detection.status){
+         ChartPatternEngine.Status.BREAKOUT,ChartPatternEngine.Status.BREAKDOWN->4
+         ChartPatternEngine.Status.READY_TO_BREAK_OUT,ChartPatternEngine.Status.READY_TO_BREAK_DOWN->3
+         ChartPatternEngine.Status.DETECTED->2
+         else->0
+        }
+       }.thenBy{it.detection.qualityScore})
+       if(chosen!=null){
+        val d=chosen.detection
+        selectedPattern=Triple(d.pattern.name.lowercase(Locale.US).split('_').joinToString(" "){it.replaceFirstChar{c->c.uppercase()}},
+         when(d.direction){ChartPatternEngine.Direction.BULLISH->"Bullish";ChartPatternEngine.Direction.BEARISH->"Bearish";else->"Neutral"},
+         PatternScanAdapter.statusLabel(d.status))
+        selectedQuality=d.qualityScore;selectedAsOf=batch.candles.last().timestamp.toString()
+       }
+      }
+     }
+     val weights=mapOf("Weekly" to 0.25,"Daily" to 0.35,"1 Hour" to 0.20,"30 Min" to 0.20)
+     val aggregate=readings.sumOf{it.score* (weights[it.timeframe]?:0.0)}.toInt().coerceIn(0,100)
+     val bullish=readings.count{it.bias=="Bullish"};val bearish=readings.count{it.bias=="Bearish"}
+     val conflicts=bullish>0&&bearish>0
+     val trendLabel=when{
+      conflicts->"Mixed multi-timeframe structure · "+bullish+" bullish / "+bearish+" bearish"
+      aggregate>=65->"Bullish multi-timeframe alignment"
+      aggregate<=35->"Bearish multi-timeframe alignment"
+      else->"Neutral / mixed multi-timeframe structure"
+     }
+     val alignment=when{
+      conflicts->"Timeframes conflict · reduce directional conviction"
+      bullish==4->"All four timeframes bullish"
+      bearish==4->"All four timeframes bearish"
+      else->bullish.toString()+" bullish · "+bearish+" bearish · "+(4-bullish-bearish)+" neutral"
+     }
+     val snap=dailySnapshot?:throw IllegalStateException("Daily indicator snapshot unavailable.")
+     val p=selectedPattern
+     val context=OptionsIntelligenceEngine.UnderlyingContext(trendLabel,aggregate,snap.rsi14,snap.adx14,snap.macdHistogram,
+      p?.first,p?.second,p?.third,selectedQuality,selectedAsOf.ifBlank{today.toString()},"Daily",readings,alignment)
      runOnUiThread{
       fnoUnderlyingContext=context;fnoUnderlyingContextFor=stock.symbol;fnoUnderlyingContextLoading=false
       if(page=="F&O Stock"&&fnoSelectedStock?.symbol==stock.symbol)render("F&O Stock")
@@ -4193,14 +4222,21 @@ private fun homeStockSearch(){
     val underlyingCard=LinearLayout(this).apply{
      orientation=1;setPadding(dp(12),dp(10),dp(12),dp(10));background=glassPanel(panel(),14)
     }
-    underlyingCard.addView(txt("UNDERLYING TREND · DAILY",11f,ink(),true))
+    underlyingCard.addView(txt("MULTI-TIMEFRAME UNDERLYING CONTEXT",11f,ink(),true))
     val trendSummary=when{
-     fnoUnderlyingContextLoading->"Loading completed daily candles…"
+     fnoUnderlyingContextLoading->"Loading completed Weekly, Daily, 1H and 30M candles…"
      underlyingContext!=null->underlyingContext.trendLabel
      fnoUnderlyingContextError.isNotBlank()->"Analysis unavailable: "+fnoUnderlyingContextError
      else->"Underlying technical context is not available yet."
     }
     underlyingCard.addView(txt(trendSummary,10f,muted()).apply{setPadding(0,dp(4),0,dp(5))})
+    if(underlyingContext!=null){
+     underlyingContext.timeframeReadings.forEach{frame->
+      val color=when(frame.bias){"Bullish"->positive();"Bearish"->negative();else->muted()}
+      underlyingCard.addView(txt(frame.timeframe+"  ·  "+frame.bias+"  ·  "+frame.score+"/100  ·  "+frame.candleCount+" candles",9f,color,true).apply{setPadding(0,dp(3),0,dp(1))})
+     }
+     underlyingCard.addView(txt(underlyingContext.alignmentLabel,9f,accent,true).apply{setPadding(0,dp(5),0,dp(2))})
+    }
     if(underlyingContext!=null){
      underlyingCard.addView(txt("Momentum · RSI "+(underlyingContext.rsi14?.let{String.format(Locale.US,"%.1f",it)}?:"—")+" · ADX "+(underlyingContext.adx14?.let{String.format(Locale.US,"%.1f",it)}?:"—"),9f,muted()))
      underlyingCard.addView(txt("Chart pattern · "+(underlyingContext.patternName?: "None detected")+" · "+(underlyingContext.patternDirection?: "No directional bias")+" · "+(underlyingContext.patternStatus?: "—")+" · "+underlyingContext.patternTimeframe,9f,accent,true).apply{setPadding(0,dp(4),0,0)})
