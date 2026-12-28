@@ -69,7 +69,7 @@ class HistoricalResearchStore(context:Context):SQLiteOpenHelper(context.applicat
   readableDatabase.rawQuery(sql,args).use{c->while(c.moveToNext())out+=HistoricalStrategyResearchEngine.Evidence(c.getString(0),c.getString(1),c.getInt(2),c.getInt(3),c.getInt(4),c.getInt(5),c.getDouble(6),c.getDouble(7),c.getDouble(8),c.getDouble(9),c.getDouble(10),c.getString(11))}
   return out
  }
- fun savedExpiryCount(underlying:String):Int=readableDatabase.rawQuery("SELECT COUNT(DISTINCT expiry) FROM expiry_runs WHERE underlying=?",arrayOf(underlying)).use{if(it.moveToFirst())it.getInt(0) else 0}
+ fun savedExpiryCount(underlying:String):Int=readableDatabase.rawQuery("SELECT COUNT(DISTINCT expiry) FROM expiry_runs WHERE underlying=? AND status='SAVED'",arrayOf(underlying)).use{if(it.moveToFirst())it.getInt(0) else 0}
  fun savedCandleCount(underlying:String):Long=readableDatabase.rawQuery("SELECT COUNT(*) FROM option_candles WHERE underlying=?",arrayOf(underlying)).use{if(it.moveToFirst())it.getLong(0) else 0L}
  fun loadUnderlying(underlying:String,expiry:String,timeframe:String):List<OptionCandle>{
   val out=mutableListOf<OptionCandle>()
