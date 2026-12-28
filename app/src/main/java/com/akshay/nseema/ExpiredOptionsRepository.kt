@@ -7,6 +7,8 @@ import org.json.JSONObject
 import java.net.URLEncoder
 import java.util.concurrent.TimeUnit
 
+class ExpiredOptionsApiException(val httpStatus:Int,val apiMessage:String):IllegalStateException(apiMessage)
+
 data class ExpiredOptionContract(val instrumentKey:String,val tradingSymbol:String,val strike:Double,val type:String,val lotSize:Int)
 object ExpiredOptionsRepository{
  private val client=OkHttpClient.Builder().connectTimeout(15,TimeUnit.SECONDS).readTimeout(30,TimeUnit.SECONDS).callTimeout(45,TimeUnit.SECONDS).build()
@@ -14,7 +16,13 @@ object ExpiredOptionsRepository{
   val request=Request.Builder().url(url).header("Accept","application/json").header("Authorization","Bearer "+token).build()
   client.newCall(request).execute().use{response->
    val body=response.body?.string().orEmpty()
-   if(!response.isSuccessful)throw IllegalStateException("Upstox HTTP "+response.code+": "+body.take(220))
+   if(!response.isSuccessful){
+    val apiMessage=runCatching{
+     val error=JSONObject(body)
+     error.optString("message").ifBlank{error.optString("errors").ifBlank{body.take(220)}}
+    }.getOrDefault(body.take(220)).ifBlank{"No error details returned by Upstox."}
+    throw ExpiredOptionsApiException(response.code,apiMessage)
+   }
    val json=JSONObject(body)
    if(!json.optString("status").equals("success",true))throw IllegalStateException(json.optString("message").ifBlank{"Upstox expired-instrument request failed"})
    return json

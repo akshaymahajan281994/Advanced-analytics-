@@ -3918,7 +3918,15 @@ private fun homeStockSearch(){
    val updated=prefs.getLong("nse_fno_universe_updated_at",0L)
    premiumHero("NSE F&O universe","Equity derivatives only · CE + PE contracts",cached.size.toString(),"F&O STOCKS")
    val summary=LinearLayout(this).apply{orientation=0;gravity=Gravity.CENTER_VERTICAL}
-   listOf(Triple("F&O stocks",cached.size.toString(),accent),Triple("Live chain","Phase 2",muted()),Triple("Paper only","Enabled",positive())).forEach{item->
+   val liveChainLabel=when{
+    fnoChainLoading->"Loading"
+    fnoChainRows.length()>0->"Connected"
+    fnoChainStatus.startsWith("Option chain unavailable",true)->"Unavailable"
+    TokenVault.read(this).isNullOrBlank()->"Connect Upstox"
+    else->"Not checked"
+   }
+   val liveChainColor=when(liveChainLabel){"Connected"->positive();"Unavailable"->negative();else->muted()}
+   listOf(Triple("F&O stocks",cached.size.toString(),accent),Triple("Live chain",liveChainLabel,liveChainColor),Triple("Paper only","Enabled",positive())).forEach{item->
     val box=LinearLayout(this).apply{orientation=1;setPadding(dp(10),dp(10),dp(8),dp(10));background=glassPanel(panel(),12)}
     box.addView(txt(item.first.uppercase(Locale.US),8f,muted(),true))
     box.addView(txt(item.second,14f,item.third,true))
@@ -4028,6 +4036,13 @@ private fun homeStockSearch(){
    PaperTradingRepository.updateMarks(this,stock.symbol,chain)
    val spot=chain.optJSONObject(0)?.optDouble("underlying_spot_price",0.0)?:0.0
    premiumHero(stock.symbol+" Options Analysis","Live Upstox option chain · "+(if(spot>0)money(spot) else "spot loading"),chain.length().toString(),"STRIKES")
+   val chainStateText=when{
+    fnoChainLoading->"Loading option chain from Upstox…"
+    chain.length()>0->"Connected · "+chain.length()+" strikes · "+fnoSelectedExpiry
+    fnoChainStatus.isNotBlank()->fnoChainStatus
+    else->"Waiting for option-chain data."
+   }
+   card("LIVE OPTION CHAIN",chainStateText)
 
    val expiryPanel=LinearLayout(this).apply{orientation=1;setPadding(dp(11),dp(8),dp(11),dp(8));background=glassPanel(panel(),12)}
    expiryPanel.addView(txt("EXPIRY DATE",9f,muted(),true))
@@ -4192,21 +4207,41 @@ private fun homeStockSearch(){
     dialog.dismiss()
     val token=TokenVault.read(this)
     if(token.isNullOrBlank()){toast("Connect Upstox before backtesting.");return@setOnClickListener}
-    toast("Loading expired option contracts…")
+    val progress=android.app.ProgressDialog(this).apply{
+     setMessage("Loading expired option contracts…")
+     setCancelable(false)
+     show()
+    }
+    val selectedType=if(side.selectedItemPosition==0)"CE" else "PE"
+    val interval=if(horizon.selectedItemPosition==0)"30minute" else "day"
     thread(name="Options-Historical-Backtest"){
      try{
       val contracts=ExpiredOptionsRepository.fetchExpiredContracts(token,stock.underlyingKey,date)
-      val type=if(side.selectedItemPosition==0)"CE" else "PE"
-      val chosen=contracts.filter{it.type==type&&it.strike>0}.minByOrNull{kotlin.math.abs(it.strike-spot)}
-       ?:throw IllegalStateException("No "+type+" expired contracts found for "+date)
-      val interval=if(horizon.selectedItemPosition==0)"30minute" else "day"
+      val matching=contracts.filter{it.type==selectedType&&it.strike>0}
+      val chosen=matching.minByOrNull{kotlin.math.abs(it.strike-spot)}
+       ?:throw NoSuchElementException(if(contracts.isEmpty())"Upstox returned no expired option contracts for "+stock.symbol+" on "+date+". Check that this is an actual expiry date and that the underlying instrument key is correct." else "Upstox returned "+contracts.size+" contracts, but none were "+selectedType+" contracts for "+date+".")
       val from=if(interval=="30minute")parsed.minusMonths(1) else parsed.minusYears(1)
       val bars=ExpiredOptionsRepository.fetchExpiredCandles(token,chosen.instrumentKey,interval,date,from.toString())
+      if(bars.isEmpty())throw NoSuchElementException("The contract was found, but Upstox returned no historical candles for the selected date range.")
       val report=OptionsIntelligenceEngine.backtest(bars,interval,chosen.tradingSymbol,date)
-      runOnUiThread{themedDialog().setTitle("Validation · "+chosen.tradingSymbol).setMessage(report).setPositiveButton("OK",null).show()}
+      runOnUiThread{
+       if(!isFinishing){progress.dismiss();themedDialog().setTitle("Validation · "+chosen.tradingSymbol).setMessage(report).setPositiveButton("OK",null).show()}
+       else progress.dismiss()
+      }
      }catch(e:Exception){
-      val message=e.message?:e.javaClass.simpleName
-      runOnUiThread{themedDialog().setTitle("Historical data unavailable").setMessage(message+"\n\nExpired-contract history is an Upstox Plus feature. No underlying-price proxy or estimated option premiums are substituted.").setPositiveButton("OK",null).show()}
+      val message=when(e){
+       is ExpiredOptionsApiException->when(e.httpStatus){
+        401->"Upstox rejected the access token (HTTP 401). Reconnect Upstox and try again."
+        403->"Access denied by Upstox (HTTP 403). Your account/token may not have permission for expired option history. Check the required API entitlement with Upstox."
+        429->"Upstox rate limit reached (HTTP 429). Wait briefly and retry."
+        else->"Upstox expired-history API failed (HTTP "+e.httpStatus+"): "+e.apiMessage
+       }
+       else->e.message?:e.javaClass.simpleName
+      }
+      runOnUiThread{
+       progress.dismiss()
+       if(!isFinishing)themedDialog().setTitle("Historical data unavailable").setMessage(message+"\n\nNo underlying-price proxy or estimated option premiums are substituted.").setPositiveButton("OK",null).show()
+      }
      }
     }
    }}
