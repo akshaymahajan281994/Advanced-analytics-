@@ -8,7 +8,8 @@ import kotlin.random.Random
 /** Tests a transparent EMA20/50 long-premium rule on actual expired option OHLC.
  * This is not a replay of the full live multi-leg engine: historical chain snapshots are unavailable. */
 object HistoricalStrategyValidator {
- data class Trade(val entryIndex:Int,val exitIndex:Int,val entry:Double,val exit:Double,val pct:Double,val mfe:Double,val mae:Double)
+ data class Trade(val entryIndex:Int,val exitIndex:Int,val entry:Double,val exit:Double,val pct:Double,val mfe:Double,val mae:Double,val exitReason:String="OTHER")
+ data class ComparableEvidence(val expiries:Int,val trades:Int,val targetFirst:Int,val stopFirst:Int,val otherExits:Int,val targetPct:Double,val stopPct:Double,val expectancyPct:Double,val profitFactor:Double,val verdict:String)
  data class Result(val target:Double,val stop:Double,val trades:List<Trade>,val win:Double,val expectancy:Double,val pf:Double,val dd:Double,val hold:Double,val mfe:Double,val mae:Double,val net:Double)
 
  private fun ema(v:List<Double>,end:Int,n:Int):Double {
@@ -20,7 +21,7 @@ object HistoricalStrategyValidator {
  private fun run(b:List<OptionCandle>,target:Double,stop:Double,start:Int=50,end:Int=b.lastIndex):List<Trade>{
   val c=b.map{it.close};val out=mutableListOf<Trade>();var entry:Double?=null;var ei=-1;var hi=0.0;var lo=Double.POSITIVE_INFINITY
   val friction=0.0015
-  fun close(i:Int,raw:Double){val e=entry?:return;val x=raw*(1-friction);out+=Trade(ei,i,e,x,(x/e-1)*100,(hi/e-1)*100,(lo/e-1)*100);entry=null;ei=-1;hi=0.0;lo=Double.POSITIVE_INFINITY}
+  fun close(i:Int,raw:Double,reason:String){val e=entry?:return;val x=raw*(1-friction);out+=Trade(ei,i,e,x,(x/e-1)*100,(hi/e-1)*100,(lo/e-1)*100,reason);entry=null;ei=-1;hi=0.0;lo=Double.POSITIVE_INFINITY}
   for(i in max(50,start)..end){
    val pf=ema(c,i-1,20);val ps=ema(c,i-1,50);val f=ema(c,i,20);val s=ema(c,i,50);val bar=b[i]
    if(entry==null){
@@ -32,10 +33,10 @@ object HistoricalStrategyValidator {
     val e=entry!!;hi=max(hi,bar.high);lo=minOf(lo,bar.low)
     val stopPrice=e*(1-stop);val targetPrice=e*(1+target)
     // Conservative fill: if both target and stop are touched in one candle, assume stop first.
-    when{bar.low<=stopPrice->close(i,minOf(bar.open,stopPrice));bar.high>=targetPrice->close(i,max(bar.open,targetPrice));i<end&&pf>=ps&&f<s->close(i+1,b[i+1].open)}
+    when{bar.low<=stopPrice->close(i,minOf(bar.open,stopPrice),"STOP");bar.high>=targetPrice->close(i,max(bar.open,targetPrice),"TARGET");i<end&&pf>=ps&&f<s->close(i+1,b[i+1].open,"SIGNAL EXIT")}
    }
   }
-  if(entry!=null)close(end,b[end].close)
+  if(entry!=null)close(end,b[end].close,"END OF SAMPLE")
   return out
  }
  private fun stats(t:Double,s:Double,trades:List<Trade>):Result{
@@ -80,6 +81,41 @@ object HistoricalStrategyValidator {
    append("Method · EMA20/EMA50 bullish crossover on completed option candles; entry next candle open; target/stop checked against actual OHLC; stop assumed first if both touched; estimated 0.15% friction per side. Target/stop selected on training data, evaluated on later holdout. This tests a single long-premium rule, NOT every multi-leg Options Intelligence recommendation; historical option-chain snapshots are unavailable.")
   }
  }
+ /**
+  * Side/timeframe comparable premium evidence. Each expiry selects target/stop
+  * on its first 70% only; the later 30% supplies all displayed outcomes.
+  * This is an ATM long-premium EMA benchmark, not an exact multi-leg strategy match.
+  */
+ fun comparableEvidence(samples:List<Pair<String,List<OptionCandle>>>):ComparableEvidence{
+  val configs=listOf(0.05 to 0.03,0.08 to 0.05,0.12 to 0.08)
+  var expiries=0;val holdout=mutableListOf<Trade>()
+  samples.sortedBy{it.first}.forEach{(_,input)->
+   val b=input.sortedBy{it.timestamp}.filter{it.open>0&&it.high>0&&it.low>0&&it.close>0&&it.high>=it.low&&it.high>=max(it.open,it.close)&&it.low<=minOf(it.open,it.close)}
+   if(b.size<100)return@forEach
+   val split=(b.size*0.70).toInt().coerceIn(51,b.lastIndex-1)
+   val train=configs.mapNotNull{(t,s)->run(b,t,s,50,split-1).takeIf{it.isNotEmpty()}?.let{stats(t,s,it)}}
+   val best=train.maxWithOrNull(compareBy<Result>{it.expectancy}.thenBy{it.pf})?:return@forEach
+   val tested=run(b,best.target/100.0,best.stop/100.0,split,b.lastIndex)
+   if(tested.isNotEmpty()){expiries++;holdout.addAll(tested)}
+  }
+  val target=holdout.count{it.exitReason=="TARGET"}
+  val stop=holdout.count{it.exitReason=="STOP"}
+  val other=holdout.size-target-stop
+  val wins=holdout.filter{it.pct>0};val losses=holdout.filter{it.pct<=0}
+  val grossWin=wins.sumOf{it.pct};val grossLoss=abs(losses.sumOf{it.pct})
+  val pf=if(grossLoss>0)grossWin/grossLoss else if(grossWin>0)Double.POSITIVE_INFINITY else 0.0
+  val expectancy=holdout.map{it.pct}.average().takeIf{it.isFinite()}?:0.0
+  val targetPct=if(holdout.isEmpty())0.0 else target*100.0/holdout.size
+  val stopPct=if(holdout.isEmpty())0.0 else stop*100.0/holdout.size
+  val verdict=when{
+   expiries<6->"INSUFFICIENT EXPIRY COVERAGE"
+   holdout.size<30->"LOW SAMPLE · exploratory only"
+   expectancy>0&&pf>1.0->"POSITIVE BENCHMARK · not a forecast"
+   else->"NO DEMONSTRATED EDGE"
+  }
+  return ComparableEvidence(expiries,holdout.size,target,stop,other,targetPct,stopPct,expectancy,pf,verdict)
+ }
+
  /** Validate each expiry independently, then pool only its later holdout trades. */
  fun analyseAcrossExpiries(samples:List<Pair<String,List<OptionCandle>>>):String{
   if(samples.isEmpty())return "12-EXPIRY VALIDATION · No expiry data was available."
