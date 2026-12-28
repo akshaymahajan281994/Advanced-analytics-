@@ -3905,6 +3905,12 @@ private fun homeStockSearch(){
   private var fnoSelectedStock:FnoEquity?=null
   private var fnoLoading=false
   private var fnoStatus="Refresh the NSE F&O universe to load eligible equity derivatives."
+  private var fnoExpiries:List<String> = emptyList()
+  private var fnoSelectedExpiry=""
+  private var fnoChainLoading=false
+  private var fnoChainStatus=""
+  private var fnoChainRows:org.json.JSONArray=org.json.JSONArray()
+  private var fnoChainLoadedFor=""
 
   private fun fnoStocksPage(){
    heading("F&O Stocks","NSE equity derivatives · Options analysis & paper strategies")
@@ -3980,21 +3986,122 @@ private fun homeStockSearch(){
    if(filtered.size>250)target.addView(txt("Showing first 250 results. Use search to find another stock.",9f,muted()))
   }
 
+
+  private fun loadFnoChain(stock:FnoEquity, expiry:String?=null){
+   if(fnoChainLoading)return
+   val token=TokenVault.read(this)
+   if(token.isNullOrBlank()){fnoChainStatus="Connect Upstox in Settings to load live option data.";render("F&O Stock");return}
+   fnoChainLoading=true;fnoChainStatus="Loading option contracts and expiry dates…";render("F&O Stock")
+   thread(name="fno-option-chain"){
+    try{
+     val expiries=if(fnoExpiries.isEmpty())FnoUniverseRepository.fetchOptionExpiries(token,stock.underlyingKey) else fnoExpiries
+     val chosen=expiry?.takeIf{it in expiries}?:fnoSelectedExpiry.takeIf{it in expiries}?:expiries.firstOrNull().orEmpty()
+     val rows=if(chosen.isNotBlank())FnoUniverseRepository.fetchOptionChain(token,stock.underlyingKey,chosen) else org.json.JSONArray()
+     runOnUiThread{
+      fnoExpiries=expiries;fnoSelectedExpiry=chosen;fnoChainRows=rows
+      fnoChainLoadedFor=stock.symbol+"|"+chosen
+      fnoChainStatus=if(rows.length()>0)"Live chain updated · "+rows.length()+" strikes" else "No option-chain data returned for selected expiry."
+      fnoChainLoading=false;render("F&O Stock")
+     }
+    }catch(e:Exception){
+     runOnUiThread{fnoChainLoading=false;fnoChainStatus="Option chain unavailable: "+(e.message?:e.javaClass.simpleName).take(160);render("F&O Stock")}
+    }
+   }
+  }
+
+  private fun fnoCompact(value:Double):String=when{
+   value>=10000000->String.format(Locale.US,"%.2fCr",value/10000000.0)
+   value>=100000->String.format(Locale.US,"%.2fL",value/100000.0)
+   value>=1000->String.format(Locale.US,"%.1fK",value/1000.0)
+   else->String.format(Locale.US,"%.0f",value)
+  }
+
   private fun fnoStockDetailPage(){
    val stock=fnoSelectedStock
    if(stock==null){render("F&O");return}
    content.addView(btn("←  F&O Stocks",false){render("F&O")})
    heading(stock.symbol,"NSE equity options · Lot size "+stock.lotSize)
-   premiumHero(stock.symbol+" Options Analysis","Instrument key · "+stock.underlyingKey,stock.expiries.size.toString(),"ACTIVE EXPIRIES")
-   card("OPTIONS WORKSPACE","Phase 1 has connected the F&O stock universe and stock-specific entry point. Phase 2 will add live option chain, expiry selection, ATM/ITM/OTM contracts, OI, IV and Greeks.")
-   val expiryText=stock.expiries.sorted().joinToString("\n"){value->
-    runCatching{java.time.Instant.ofEpochMilli(value).atZone(java.time.ZoneId.of("Asia/Kolkata")).toLocalDate().toString()}.getOrDefault(value.toString())
-   }.ifBlank{"No active expiry dates supplied by the instrument master."}
-   card("AVAILABLE EXPIRIES",expiryText)
-   card("CONTRACT COVERAGE","Call contracts: "+stock.callContracts+" · Put contracts: "+stock.putContracts)
-   content.addView(btn("Option Chain · Phase 2",true){toast("Live option chain is scheduled for Phase 2.")})
+   val expectedKey=stock.symbol+"|"+fnoSelectedExpiry
+   if(fnoChainLoadedFor!=expectedKey&&!fnoChainLoading)loadFnoChain(stock)
+   val chain=fnoChainRows
+   val spot=chain.optJSONObject(0)?.optDouble("underlying_spot_price",0.0)?:0.0
+   premiumHero(stock.symbol+" Options Analysis","Live Upstox option chain · "+(if(spot>0)money(spot) else "spot loading"),chain.length().toString(),"STRIKES")
+
+   val expiryPanel=LinearLayout(this).apply{orientation=1;setPadding(dp(11),dp(8),dp(11),dp(8));background=glassPanel(panel(),12)}
+   expiryPanel.addView(txt("EXPIRY DATE",9f,muted(),true))
+   val expiryLabels=if(fnoExpiries.isEmpty())listOf(if(fnoChainLoading)"Loading expiries…" else "No expiry dates") else fnoExpiries
+   val expirySpinner=Spinner(this,Spinner.MODE_DROPDOWN).apply{
+    stylePaletteSpinner(this);adapter=compactSpinnerAdapter(expiryLabels)
+    isEnabled=fnoExpiries.isNotEmpty()&&!fnoChainLoading
+    setSelection(fnoExpiries.indexOf(fnoSelectedExpiry).coerceAtLeast(0))
+    onItemSelectedListener=object:AdapterView.OnItemSelectedListener{
+     override fun onNothingSelected(parent:AdapterView<*>?){}
+     override fun onItemSelected(parent:AdapterView<*>?,view:View?,position:Int,id:Long){
+      val value=fnoExpiries.getOrNull(position)?:return
+      if(value!=fnoSelectedExpiry){fnoSelectedExpiry=value;fnoChainLoadedFor="";loadFnoChain(stock,value)}
+     }
+    }
+   }
+   expiryPanel.addView(expirySpinner)
+   content.addView(expiryPanel,LinearLayout.LayoutParams(-1,-2).apply{bottomMargin=dp(7)})
+   content.addView(btn(if(fnoChainLoading)"Refreshing option chain…" else "↻  Refresh option chain",true){
+    if(!fnoChainLoading){fnoChainLoadedFor="";loadFnoChain(stock,fnoSelectedExpiry.ifBlank{null})}
+   },LinearLayout.LayoutParams(-1,-2).apply{bottomMargin=dp(6)})
+   card("LIVE DATA STATUS",fnoChainStatus.ifBlank{"Waiting for Upstox option-chain data."})
+
+   if(chain.length()>0){
+    var totalCallOi=0.0;var totalPutOi=0.0
+    var maxCallOi=0.0;var maxPutOi=0.0;var maxCallStrike=0.0;var maxPutStrike=0.0
+    val sorted=(0 until chain.length()).mapNotNull{chain.optJSONObject(it)}.sortedBy{it.optDouble("strike_price")}
+    sorted.forEach{row->
+     val strike=row.optDouble("strike_price",0.0)
+     val callOi=row.optJSONObject("call_options")?.optJSONObject("market_data")?.optDouble("oi",0.0)?:0.0
+     val putOi=row.optJSONObject("put_options")?.optJSONObject("market_data")?.optDouble("oi",0.0)?:0.0
+     totalCallOi+=callOi;totalPutOi+=putOi
+     if(callOi>maxCallOi){maxCallOi=callOi;maxCallStrike=strike}
+     if(putOi>maxPutOi){maxPutOi=putOi;maxPutStrike=strike}
+    }
+    val pcr=if(totalCallOi>0)totalPutOi/totalCallOi else 0.0
+    val metricRow=LinearLayout(this).apply{orientation=0}
+    listOf(Triple("PCR",if(pcr>0)String.format(Locale.US,"%.2f",pcr) else "—",accent),Triple("CALL OI",fnoCompact(totalCallOi),negative()),Triple("PUT OI",fnoCompact(totalPutOi),positive())).forEach{metric->
+     val box=LinearLayout(this).apply{orientation=1;setPadding(dp(9),dp(9),dp(6),dp(9));background=glassPanel(panel(),11)}
+     box.addView(txt(metric.first,8f,muted(),true));box.addView(txt(metric.second,13f,metric.third,true))
+     metricRow.addView(box,LinearLayout.LayoutParams(0,-2,1f).apply{marginEnd=dp(5)})
+    }
+    content.addView(metricRow,LinearLayout.LayoutParams(-1,-2).apply{bottomMargin=dp(7)})
+    card("OPEN INTEREST LEVELS","Highest Call OI · "+money(maxCallStrike)+" ("+fnoCompact(maxCallOi)+")\nHighest Put OI · "+money(maxPutStrike)+" ("+fnoCompact(maxPutOi)+")")
+    heading("Option Chain","Call and put quotes · "+fnoSelectedExpiry)
+    val header=LinearLayout(this).apply{orientation=0;gravity=Gravity.CENTER_VERTICAL;setPadding(dp(5),dp(7),dp(5),dp(7));background=glassPanel(panel(),9)}
+    header.addView(txt("CALL · LTP / OI / IV",8f,negative(),true),LinearLayout.LayoutParams(0,-2,1f))
+    header.addView(txt("STRIKE",9f,ink(),true),LinearLayout.LayoutParams(dp(62),-2))
+    header.addView(txt("PUT · LTP / OI / IV",8f,positive(),true),LinearLayout.LayoutParams(0,-2,1f))
+    content.addView(header)
+    sorted.forEach{row->
+     val strike=row.optDouble("strike_price",0.0)
+     val call=row.optJSONObject("call_options")
+     val put=row.optJSONObject("put_options")
+     val callMarket=call?.optJSONObject("market_data")
+     val putMarket=put?.optJSONObject("market_data")
+     val callGreek=call?.optJSONObject("option_greeks")
+     val putGreek=put?.optJSONObject("option_greeks")
+     fun side(m:org.json.JSONObject?,g:org.json.JSONObject?):String{
+      if(m==null)return "—"
+      val ltp=m.optDouble("ltp",0.0);val oi=m.optDouble("oi",0.0);val iv=g?.optDouble("iv",0.0)?:0.0
+      return String.format(Locale.US,"%.2f\n%s / %.1f%%",ltp,fnoCompact(oi),iv)
+     }
+     val rowView=LinearLayout(this).apply{orientation=0;gravity=Gravity.CENTER_VERTICAL;setPadding(dp(5),dp(8),dp(5),dp(8));background=glassPanel(panel(),8)}
+     rowView.addView(txt(side(callMarket,callGreek),8f,ink()),LinearLayout.LayoutParams(0,-2,1f))
+     rowView.addView(txt(String.format(Locale.US,"%.0f",strike),10f,if(spot>0&&kotlin.math.abs(strike-spot)<0.01)accent else ink(),true).apply{gravity=Gravity.CENTER},LinearLayout.LayoutParams(dp(62),-2))
+     rowView.addView(txt(side(putMarket,putGreek),8f,ink()),LinearLayout.LayoutParams(0,-2,1f))
+     content.addView(rowView,LinearLayout.LayoutParams(-1,-2).apply{bottomMargin=dp(3)})
+    }
+    card("GREEKS & DATA NOTES","Upstox option-chain response includes IV, Delta, Gamma, Theta and Vega per contract where supplied. Values are displayed from the selected live expiry; missing provider fields are shown as unavailable.")
+   }else if(!fnoChainLoading){
+    card("OPTION CHAIN","No live chain is available. Check the Upstox token, F&O subscription permissions and selected expiry, then refresh.")
+   }
+   heading("NEXT","Strategy Lab and historical validation are separate upcoming phases.")
    content.addView(btn("Strategy Lab · Phase 3",false){toast("Strategy Lab is scheduled for Phase 3.")})
-   content.addView(btn("Historical Backtest · Phase 4",false){toast("Expired-option historical validation is scheduled for Phase 4.")})
+   content.addView(btn("Historical Backtest · Phase 4",false){toast("Historical option validation is scheduled for Phase 4.")})
    content.addView(btn("Paper Trading · Phase 5",false){toast("Paper trading is scheduled for Phase 5.")})
   }
 
