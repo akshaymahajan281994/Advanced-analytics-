@@ -4555,17 +4555,33 @@ private fun homeStockSearch(){
    }
    themedDialog().setTitle(stock.symbol+" · 12-Expiry Historical Analysis").setView(info)
     .setPositiveButton("Analyse 12 expiries"){_,_->
-     val progress=android.app.ProgressDialog(this).apply{setMessage("Discovering completed expiries and downloading actual option history…");setCancelable(false);show()}
+     val progress=android.app.ProgressDialog(this).apply{
+      setTitle(stock.symbol+" · Historical options analysis")
+      setProgressStyle(android.app.ProgressDialog.STYLE_HORIZONTAL)
+      setMessage("Starting expiry discovery…")
+      setMax(100);setProgress(0);setProgressNumberFormat("%1d%%")
+      setCancelable(false);setCanceledOnTouchOutside(false);show()
+     }
+     fun updateProgress(value:Int,message:String){
+      runOnUiThread{if(!isFinishing&&progress.isShowing){progress.setMessage(message);progress.progress=value.coerceIn(0,100)}}
+     }
      thread(name="Options-12-Expiry-Historical-Analysis"){
       try{
        val reference=LocalDate.now(java.time.ZoneId.of("Asia/Kolkata"))
-       val expiryBatch=ExpiredOptionsRepository.findLatestAvailableExpiries(token,stock.underlyingKey,reference,12)
+       updateProgress(2,"Discovering completed monthly expiries…")
+       val expiryBatch=ExpiredOptionsRepository.findLatestAvailableExpiries(token,stock.underlyingKey,reference,12){pct,message->
+        updateProgress(2+pct*18/100,message)
+       }
+       updateProgress(22,"Found "+expiryBatch.size+" completed expiries · preparing historical downloads…")
        val expiryReports=mutableListOf<String>()
        val oiReports=mutableListOf<String>()
        val validationSamples=linkedMapOf<String,MutableList<Pair<String,List<OptionCandle>>>>()
        var totalContracts=0
        var successfulContracts=0
-       expiryBatch.forEach{(expiry,contracts)->
+       expiryBatch.forEachIndexed{expiryIndex,pair->
+        val (expiry,contracts)=pair
+        val base=22+(expiryIndex*73/expiryBatch.size.coerceAtLeast(1))
+        updateProgress(base,"Expiry "+(expiryIndex+1)+" / "+expiryBatch.size+" · "+expiry+" · Loading underlying history…")
         totalContracts+=contracts.size
         val expiryDate=LocalDate.parse(expiry)
         val fromDate=expiryDate.minusDays(90).toString()
@@ -4575,6 +4591,7 @@ private fun homeStockSearch(){
          expiryReports.add("EXPIRY · "+expiry+"\nSkipped · historical underlying candles unavailable; no strike was selected using today's spot.")
          return@forEach
         }
+        updateProgress(base+3,"Expiry "+(expiryIndex+1)+" / "+expiryBatch.size+" · Downloading historical OI snapshots…")
         val historicalOiSnapshots=listOf(30L,10L,1L).mapNotNull{daysBack->
          ExpiredOptionsRepository.fetchLatestHistoricalOi(token,stock.underlyingKey,expiry,expiryDate.minusDays(daysBack))
         }.distinctBy{it.date}.sortedBy{it.date}
@@ -4584,7 +4601,8 @@ private fun homeStockSearch(){
         // Build a real expired-contract universe around the historical reference spot.
         val replayStrikes=contracts.map{it.strike}.filter{it>0}.distinct().sortedBy{kotlin.math.abs(it-historicalSpot)}.take(5).sorted()
         val replayReports=mutableListOf<String>()
-        for((interval,label) in listOf("30minute" to "INTRADAY","day" to "POSITIONAL")){
+        for((interval,label) in listOf("30minute" to "INTRADAY","day" to "POSITIONAL")){ 
+         updateProgress(base+8,"Expiry "+(expiryIndex+1)+" / "+expiryBatch.size+" · Downloading "+label+" replay candles…")
          val underlyingReplay=if(interval=="day")underlyingBars else try{
           ExpiredOptionsRepository.fetchUnderlyingCandles(token,stock.underlyingKey,interval,expiry,fromDate)
          }catch(e:Exception){emptyList()}
@@ -4607,7 +4625,8 @@ private fun homeStockSearch(){
         val call=contracts.filter{it.type=="CE"&&it.strike>0}.minByOrNull{kotlin.math.abs(it.strike-historicalSpot)}
         val put=contracts.filter{it.type=="PE"&&it.strike>0}.minByOrNull{kotlin.math.abs(it.strike-historicalSpot)}
         val contractReports=mutableListOf<String>()
-        listOfNotNull(call,put).forEach{contract->
+        listOfNotNull(call,put).forEachIndexed{contractIndex,contract->
+         updateProgress(base+35+contractIndex*10,"Expiry "+(expiryIndex+1)+" / "+expiryBatch.size+" · Analysing "+contract.type+" contract…")
          successfulContracts++
          val side=if(contract.type=="CE")"CALL" else "PUT"
          var usable=false
@@ -4648,6 +4667,7 @@ private fun homeStockSearch(){
        val validationReport=validationSamples.entries.joinToString("\n\n"){(label,samples)->
         label+"\n"+HistoricalStrategyValidator.analyseAcrossExpiries(samples)
        }
+       updateProgress(97,"Calculating out-of-sample statistics and preparing the report…")
        val report="SYSTEM-GENERATED 12-EXPIRY HISTORICAL OPTIONS REVIEW\nUnderlying · "+stock.symbol+
         "\nCompleted expiries discovered · "+expiryBatch.size+" / 12 · Contracts discovered · "+totalContracts+
         "\nCE/PE contracts analysed · "+successfulContracts+
@@ -4655,7 +4675,7 @@ private fun homeStockSearch(){
         "\n\nEXPIRY-WISE CONTRACT REVIEW\n"+expiryReports.joinToString("\n\n────────────────────\n\n")+
         "\n\nHISTORICAL OI SNAPSHOTS\n"+oiReports.joinToString("\n\n")+
         "\n\nMETHOD NOTE\nFor each expiry, nearest available CE and PE strikes are selected using historical underlying spot around 30 days before expiry, never today's spot. Intraday (30-minute) and positional (daily) results are validated separately. Each expiry has its own chronological 70/30 train/test split; target/stop is selected only on the earlier segment and tested on the later segment. Pooled metrics combine later holdout trades. The event-driven replay evaluates multi-leg structures from synchronized actual expired-contract OHLC around historical EMA20/50 cross events. It is a rules-based structure replay, not a reconstruction of historical live option-chain recommendations because complete intraday OI/IV snapshots are unavailable. The separate EMA validation remains a benchmark. Actual expired-contract OHLC only; no synthetic premiums. Daily IV/Greeks are model-reconstructed from actual daily option and underlying closes using Black–Scholes (6.5% risk-free rate, 0% dividend yield), not exchange-published historical snapshots."
-       runOnUiThread{progress.dismiss();if(!isFinishing)themedDialog().setTitle(stock.symbol+" · 12-Expiry Review").setMessage(report).setPositiveButton("Close",null).show()}
+       runOnUiThread{progress.progress=100;progress.setMessage("Analysis complete · all available expiry data processed.");progress.dismiss();if(!isFinishing)themedDialog().setTitle(stock.symbol+" · 12-Expiry Review").setMessage(report).setPositiveButton("Close",null).show()}
       }catch(e:Exception){
        val message=when(e){
         is ExpiredOptionsApiException->when(e.httpStatus){
