@@ -55,10 +55,10 @@ object HistoricalStrategyValidator {
 
  fun analyse(input:List<OptionCandle>):String{
   val b=input.sortedBy{it.timestamp}.filter{it.open>0&&it.high>0&&it.low>0&&it.close>0&&it.high>=it.low&&it.high>=max(it.open,it.close)&&it.low<=minOf(it.open,it.close)}
-  if(b.size<51)return "STRATEGY VALIDATION · INSUFFICIENT DATA\n"+b.size+" valid candles; at least 51 are required to initialise EMA20/EMA50. No historical edge can be claimed."
+  if(b.size<100)return "STRATEGY VALIDATION · INSUFFICIENT DATA\n"+b.size+" valid candles; at least 100 are required for EMA20/EMA50 warm-up plus a meaningful 70/30 chronological train/test split. No historical edge can be claimed."
   val configs=listOf(0.05 to 0.03,0.08 to 0.05,0.12 to 0.08)
-  val split=(b.size*0.70).toInt().coerceIn(51,b.lastIndex)
-  val train=configs.mapNotNull{(t,s)->run(b,t,s,50,split).takeIf{it.isNotEmpty()}?.let{stats(t,s,it)}}
+  val split=(b.size*0.70).toInt().coerceIn(51,b.lastIndex-1)
+  val train=configs.mapNotNull{(t,s)->run(b,t,s,50,split-1).takeIf{it.isNotEmpty()}?.let{stats(t,s,it)}}
   val test=configs.mapNotNull{(t,s)->run(b,t,s,split,b.lastIndex).takeIf{it.isNotEmpty()}?.let{stats(t,s,it)}}
   val selected=train.maxWithOrNull(compareBy<Result>{it.expectancy}.thenBy{it.pf})
   val held=selected?.let{best->test.firstOrNull{it.target==best.target&&it.stop==best.stop}}
