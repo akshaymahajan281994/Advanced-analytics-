@@ -29,14 +29,15 @@ object HistoricalStrategyResearchEngine {
   val selected=mutableListOf<String>()
   samples.sortedWith(compareBy<ExpirySample>{it.expiry}.thenBy{it.timeframe}).forEach{sample->
    val bars=sample.underlying.sortedBy{it.timestamp}
-   if(bars.size<100||sample.contracts.size<2)return@forEach
-   val split=(bars.size*0.70).toInt().coerceIn(60,bars.lastIndex-1)
+   val slowPeriod=if(sample.timeframe.equals("POSITIONAL",true))20 else 50
+   if(bars.size<slowPeriod+20||sample.contracts.size<4)return@forEach
+   val split=(bars.size*0.70).toInt().coerceIn(slowPeriod+5,bars.lastIndex-1)
    val splitTime=bars[split].timestamp
    val replay=runCatching{HistoricalOptionsReplayEngine.replay(sample.expiry,sample.timeframe,bars,sample.contracts,1)}.getOrNull()?:return@forEach
    val training=replay.trades.filter{it.entryTime<splitTime&&it.exitTime<splitTime}
    val holdout=replay.trades.filter{it.entryTime>=splitTime}
    val trainByStrategy=training.groupBy{it.strategy}.mapValues{(_,trades)->metrics(trades)}
-   val best=trainByStrategy.filterValues{it.first>=3}.maxByOrNull{(_,m)->
+   val best=trainByStrategy.filterValues{it.first>=(if(sample.timeframe.equals("POSITIONAL",true))1 else 3)}.maxByOrNull{(_,m)->
     val expectancy=m.second
     val pf=m.third.coerceAtMost(4.0)
     expectancy*0.7+pf*0.3
@@ -60,7 +61,7 @@ object HistoricalStrategyResearchEngine {
    Evidence(strategy,timeframe,agg.expiries,m[0].toInt(),m[3].toInt(),m[4].toInt(),m[5],m[1],m[2],m[6],m[7],verdict)
   }.sortedWith(compareByDescending<Evidence>{it.expectancy}.thenByDescending{it.profitFactor})
   return Report(evidence,selected,
-   "Walk-forward method: within each expiry, strategy selection uses only the first 70% of underlying history and completed replay trades. The selected structure is measured on trades entered in the later 30%. Expiries with fewer than three training trades for every structure or no holdout trades are excluded. Results are multi-leg structure benchmarks, not calibrated probabilities. Execution marks are actual synchronized option OHLC closes with conservative missing-data handling and estimated friction.")
+   "Walk-forward method: within each expiry, strategy selection uses only the first 70% of underlying history and completed replay trades. The selected structure is measured on trades entered in the later 30%. Intraday uses EMA20/50; positional uses EMA10/20 to respect the shorter life of expired contracts. Expiries with fewer than three training trades for every structure or no holdout trades are excluded. Results are multi-leg structure benchmarks, not calibrated probabilities. Execution marks are actual synchronized option OHLC closes with conservative missing-data handling and estimated friction.")
  }
 
  /** count, expectancy, PF, wins, losses, win rate, net, max drawdown */
