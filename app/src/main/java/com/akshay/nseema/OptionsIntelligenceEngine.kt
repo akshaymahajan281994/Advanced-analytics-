@@ -203,7 +203,7 @@ data class OptionsRecommendation(
    val rationale=why+" PCR "+String.format(Locale.US,"%.2f",pcr)+
     (context?.let{" · Underlying "+it.trendLabel+(it.rsi14?.let{" · RSI "+String.format(Locale.US,"%.1f",it)}?:"")+(it.adx14?.let{" · ADX "+String.format(Locale.US,"%.1f",it)}?:"")}?: " · Underlying technical context unavailable")+
     (context?.patternName?.let{" · Pattern: "+it+" "+(context.patternDirection?: "")+" "+(context.patternStatus?: "")}?: " · No fresh chart-pattern signal available")
-   val risk="Score ranks evidence, not probability. "+payoffNote+". SELL legs use bid and BUY legs use ask where available; missing quotes fall back to LTP. Slippage, taxes and exchange margin are not modelled."
+   val risk="Score ranks evidence, not probability. SELL legs use bid and BUY legs use ask where available; missing quotes fall back to LTP. Slippage, taxes and exchange margin are not modelled."
    OptionsRecommendation(name,bias,rationale+"\n"+evidence,risk,strategy,score,(availableWeight).coerceIn(0,100),liquidityNote,payoffNote)
   }.sortedByDescending{it.score}
  }
