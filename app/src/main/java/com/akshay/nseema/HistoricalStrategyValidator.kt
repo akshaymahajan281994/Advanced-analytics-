@@ -80,4 +80,44 @@ object HistoricalStrategyValidator {
    append("Method · EMA20/EMA50 bullish crossover on completed option candles; entry next candle open; target/stop checked against actual OHLC; stop assumed first if both touched; estimated 0.15% friction per side. Target/stop selected on training data, evaluated on later holdout. This tests a single long-premium rule, NOT every multi-leg Options Intelligence recommendation; historical option-chain snapshots are unavailable.")
   }
  }
+ /** Validate each expiry independently, then pool only its later holdout trades. */
+ fun analyseAcrossExpiries(samples:List<Pair<String,List<OptionCandle>>>):String{
+  if(samples.isEmpty())return "12-EXPIRY VALIDATION · No expiry data was available."
+  val configs=listOf(0.05 to 0.03,0.08 to 0.05,0.12 to 0.08)
+  val rows=mutableListOf<String>()
+  val pooled=mutableListOf<Trade>()
+  var tested=0
+  samples.sortedBy{it.first}.forEach{(expiry,input)->
+   val b=input.sortedBy{it.timestamp}.filter{it.open>0&&it.high>0&&it.low>0&&it.close>0&&it.high>=it.low&&it.high>=max(it.open,it.close)&&it.low<=minOf(it.open,it.close)}
+   if(b.size<100){rows.add(expiry+" · INSUFFICIENT · "+b.size+" candles (100 required)");return@forEach}
+   val split=(b.size*0.70).toInt().coerceIn(51,b.lastIndex-1)
+   val train=configs.mapNotNull{(t,st)->run(b,t,st,50,split-1).takeIf{it.isNotEmpty()}?.let{stats(t,st,it)}}
+   val selected=train.maxWithOrNull(compareBy<Result>{it.expectancy}.thenBy{it.pf})
+   if(selected==null){rows.add(expiry+" · No training trades");return@forEach}
+   val hold=run(b,selected.target/100.0,selected.stop/100.0,split,b.lastIndex)
+   if(hold.isEmpty()){rows.add(expiry+" · No holdout trades · selected "+f(selected.target)+"/"+f(selected.stop)+"%");return@forEach}
+   tested++;pooled.addAll(hold)
+   val hr=stats(selected.target/100.0,selected.stop/100.0,hold)
+   rows.add(expiry+" · "+hold.size+" holdout trades · target/SL "+f(selected.target)+"/"+f(selected.stop)+"% · expectancy "+(if(hr.expectancy>=0)"+" else "")+f(hr.expectancy)+"% · PF "+(if(hr.pf.isInfinite())"∞" else f(hr.pf)))
+  }
+  if(pooled.isEmpty())return "12-EXPIRY VALIDATION · INSUFFICIENT EVIDENCE\nNo expiry produced a usable out-of-sample trade set. Intraday 30-minute history is more likely to meet the sample requirement than daily history.\n\n"+rows.joinToString("\n")
+  val combined=stats(0.0,0.0,pooled)
+  val verdict=when{
+   tested<6->"LIMITED COVERAGE · Only "+tested+" expiries produced holdout trades; do not infer a stable edge."
+   pooled.size<30->"LOW TRADE COUNT · "+pooled.size+" pooled holdout trades across "+tested+" expiries; more evidence is required."
+   combined.expectancy>0&&combined.pf>1->"POSITIVE AGGREGATE RESULT · Positive pooled holdout expectancy and profit factor; validate on unseen future expiries."
+   else->"NO DEMONSTRATED EDGE · Aggregate holdout results do not show positive expectancy and profit factor together."
+  }
+  val mc=if(pooled.size<10)"Bootstrap skipped · fewer than 10 pooled holdout trades." else{
+   val rng=Random(227);val samplesMc=DoubleArray(5000){var eq=1.0;repeat(pooled.size){eq*=1+pooled[rng.nextInt(pooled.size)].pct/100};(eq-1)*100}.sorted()
+   "5,000 resampling paths · 5th percentile "+f(samplesMc[249])+"% · Median "+f(samplesMc[2500])+"% · 95th percentile "+f(samplesMc[4749])+"%"
+  }
+  return "12-EXPIRY STRATEGY VALIDATION · ACTUAL OPTION PREMIUMS\n"+verdict+
+   "\nExpiries with holdout trades · "+tested+"/"+samples.size+" · Pooled holdout trades · "+pooled.size+
+   "\n\nAGGREGATE OUT-OF-SAMPLE PERFORMANCE\n"+metrics(combined)+
+   "\n\nEXPIRY-WISE RESULTS\n"+rows.joinToString("\n")+
+   "\n\nRISK DISTRIBUTION\n"+mc+
+   "\n\nEach expiry is split chronologically; target/stop is selected only on that expiry's earlier 70%, then tested on its later 30%. Actual OHLC, next-candle entry, stop-first assumption when both levels touch, and estimated 0.15% friction per side. This validates a single-contract EMA20/50 long-premium rule, not historical multi-leg recommendations."
+ }
+
 }
