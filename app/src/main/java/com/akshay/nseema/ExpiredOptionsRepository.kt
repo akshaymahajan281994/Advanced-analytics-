@@ -68,6 +68,20 @@ object ExpiredOptionsRepository{
    (lastError?.let{" Last API response: "+it.message}?: ""))
  }
 
+ /**
+  * Historical underlying candles are used to select the ATM strike as it was
+  * at the start of the historical sample, never using today's spot.
+  */
+ fun fetchUnderlyingCandles(token:String,key:String,interval:String,to:String,from:String):List<OptionCandle>{
+  require(interval in listOf("1minute","3minute","5minute","15minute","30minute","day"))
+  val url="https://api.upstox.com/v2/historical-candle/"+URLEncoder.encode(key,"UTF-8")+"/"+interval+"/"+to+"/"+from
+  val rows=get(token,url).optJSONObject("data")?.optJSONArray("candles")?:JSONArray()
+  return (0 until rows.length()).mapNotNull{i->
+   val row=rows.optJSONArray(i)?:return@mapNotNull null
+   if(row.length()<5)null else OptionCandle(row.optString(0),row.optDouble(1),row.optDouble(2),row.optDouble(3),row.optDouble(4),row.optDouble(5),row.optDouble(6))
+  }.sortedBy{it.timestamp}
+ }
+
  fun fetchExpiredCandles(token:String,key:String,interval:String,to:String,from:String):List<OptionCandle>{
   require(interval in listOf("1minute","3minute","5minute","15minute","30minute","day"))
   val url="https://api.upstox.com/v2/expired-instruments/historical-candle/"+URLEncoder.encode(key,"UTF-8")+"/"+interval+"/"+to+"/"+from
