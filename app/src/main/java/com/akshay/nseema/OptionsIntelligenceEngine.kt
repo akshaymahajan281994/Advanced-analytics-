@@ -175,7 +175,7 @@ data class OptionsRecommendation(
   val picks=when(bias){
    "Bullish"->listOf("Bull Call Debit Spread" to "Bullish directional structure with defined debit risk.","Bull Put Credit Spread" to "Bullish-to-neutral defined-risk credit structure.","Long Call" to "Directional bullish alternative; the full premium paid is at risk.")
    "Bearish"->listOf("Bear Put Debit Spread" to "Bearish directional structure with defined debit risk.","Bear Call Credit Spread" to "Bearish-to-neutral defined-risk credit structure.","Long Put" to "Directional bearish alternative; the full premium paid is at risk.")
-   else->return emptyList()
+   else->listOf("Long Straddle" to "Volatility-expansion structure; only eligible when its historical out-of-sample evidence passes the research gate.","Long Strangle" to "Lower-debit volatility-expansion structure; only eligible when its historical out-of-sample evidence passes the research gate.")
   }
   fun marketRow(strike:Double,right:String):Side?{
    val row=rows.minByOrNull{abs(it.strike-strike)}?:return null
