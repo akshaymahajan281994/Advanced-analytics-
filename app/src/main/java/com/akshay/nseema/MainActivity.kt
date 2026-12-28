@@ -4403,31 +4403,40 @@ private fun homeStockSearch(){
       try{
        val reference=LocalDate.now(java.time.ZoneId.of("Asia/Kolkata"))
        val (expiry,contracts)=ExpiredOptionsRepository.findLatestAvailableExpiry(token,stock.underlyingKey,reference)
-       val call=contracts.filter{it.type=="CE"&&it.strike>0}.minByOrNull{kotlin.math.abs(it.strike-spot)}
-       val put=contracts.filter{it.type=="PE"&&it.strike>0}.minByOrNull{kotlin.math.abs(it.strike-spot)}
+       val fromDate=LocalDate.parse(expiry).minusDays(45).toString()
+       val underlyingBars=ExpiredOptionsRepository.fetchUnderlyingCandles(token,stock.underlyingKey,"day",expiry,fromDate)
+       val historicalReference=underlyingBars.firstOrNull{it.close>0}
+        ?:throw IllegalStateException("Historical underlying candles are unavailable for "+fromDate+" to "+expiry+". The system will not select strikes using today's spot.")
+       val historicalSpot=historicalReference.close
+       val referenceDate=historicalReference.timestamp
+       val call=contracts.filter{it.type=="CE"&&it.strike>0}.minByOrNull{kotlin.math.abs(it.strike-historicalSpot)}
+       val put=contracts.filter{it.type=="PE"&&it.strike>0}.minByOrNull{kotlin.math.abs(it.strike-historicalSpot)}
        if(call==null&&put==null)throw IllegalStateException("Expired contracts were found, but no CE/PE contracts had valid strikes.")
-       val fromIntraday=LocalDate.parse(expiry).minusDays(45).toString()
-       val fromDaily=LocalDate.parse(expiry).minusYears(1).toString()
        val sections=mutableListOf<String>()
        listOfNotNull(call,put).forEach{contract->
         val side=if(contract.type=="CE")"CALL" else "PUT"
         var analysed=false
-        for((interval,from,label) in listOf(Triple("30minute",fromIntraday,"INTRADAY"),Triple("day",fromDaily,"POSITIONAL"))){
-         val bars=ExpiredOptionsRepository.fetchExpiredCandles(token,contract.instrumentKey,interval,expiry,from)
-         if(bars.size>=60){
-          val report=OptionsIntelligenceEngine.backtest(bars,interval,contract.tradingSymbol,expiry)
-          sections.add("$side · $label\nStrike ₹"+String.format(Locale.US,"%.0f",contract.strike)+
-           " · Lot size "+contract.lotSize+" · "+bars.size+" actual candles\n"+report)
-          analysed=true
+        for((interval,label) in listOf("30minute" to "INTRADAY","day" to "POSITIONAL")){
+         try{
+          val bars=ExpiredOptionsRepository.fetchExpiredCandles(token,contract.instrumentKey,interval,expiry,fromDate)
+          if(bars.size>=2){
+           val report=OptionsIntelligenceEngine.backtest(bars,interval,contract.tradingSymbol,expiry)
+           sections.add("$side · $label\nStrike ₹"+String.format(Locale.US,"%.0f",contract.strike)+
+            " · Lot size "+contract.lotSize+" · "+bars.size+" actual candles\n"+report)
+           analysed=true
+          }else sections.add("$side · $label\n"+contract.tradingSymbol+" · Only "+bars.size+" valid actual candles; insufficient for a historical review.")
+         }catch(e:Exception){
+          sections.add("$side · $label\n"+contract.tradingSymbol+" · Data unavailable: "+(e.message?:e.javaClass.simpleName))
          }
         }
-        if(!analysed)sections.add("$side · "+contract.tradingSymbol+"\nInsufficient actual expired-contract candles for the minimum 60-bar validation in either horizon.")
+        if(!analysed)sections.add("$side · "+contract.tradingSymbol+"\nNo usable historical premium candles were returned.")
        }
        val report="SYSTEM-GENERATED HISTORICAL OPTIONS REVIEW\nUnderlying · "+stock.symbol+
         "\nSelected completed expiry · "+expiry+"\nContracts discovered · "+contracts.size+
-        "\nStrike selection · nearest available CE and PE to current spot "+money(spot)+
+        "\nHistorical reference date · "+referenceDate+"\nUnderlying spot at reference date · "+money(historicalSpot)+
+        "\nStrike selection · nearest available CE and PE to historical reference spot (not today's spot)"+
         "\n\n"+sections.joinToString("\n\n────────────────────\n\n")+
-        "\n\nMETHOD NOTE\nThe system selected the expiry and contracts automatically. Each contract is tested independently using its own historical premium candles, completed-candle EMA 20/50 crossover, next-candle open execution and estimated friction. Strike selection uses current spot proximity, not reconstructed historical ATM. Results are not predictive; no synthetic option prices are used."
+        "\n\nMETHOD NOTE\nThe system selected the expiry and contracts automatically. CE and PE premium histories are analysed independently using actual expired-contract OHLC. EMA20/50 crossover results are a separate premium-trend test, not proof that every multi-leg recommendation would have worked. Strike selection uses the underlying historical close 45 calendar days before expiry, not today's spot. Historical OI is shown only where supplied in candle data; historical IV and Greeks require historical chain snapshots and are not inferred. No synthetic option prices are used."
        runOnUiThread{progress.dismiss();if(!isFinishing)themedDialog().setTitle(stock.symbol+" · Historical Review").setMessage(report).setPositiveButton("Close",null).show()}
       }catch(e:Exception){
        val message=when(e){
