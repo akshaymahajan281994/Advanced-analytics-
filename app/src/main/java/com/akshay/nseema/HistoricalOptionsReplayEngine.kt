@@ -103,17 +103,20 @@ object HistoricalOptionsReplayEngine {
             val marks=markAt(time)
             val stillOpen=mutableListOf<Position>()
             open.forEach{position->
-                val entryDebit=position.legs.sumOf{it.entry*it.quantity*it.lotSize}
+                val complete=position.legs.all{marks.containsKey(it.right+":"+it.strike)}
+                if(!complete){stillOpen+=position;return@forEach}
                 val current=pnl(position.legs,marks)
-                val riskReturn=if(position.maxLoss>0)current/position.maxLoss else 0.0
                 val age=i-position.entryIndex
-                val stopTouched=position.legs.any{leg->
-                    val q=quote(contracts[leg.right+":"+leg.strike]?:return@any false,time)?:return@any false
-                    if(leg.action=="BUY")q.low<=leg.entry-position.maxLoss.coerceAtLeast(1.0)/(position.legs.size*leg.quantity*leg.lotSize)
-                    else q.high>=leg.entry+position.maxLoss.coerceAtLeast(1.0)/(position.legs.size*leg.quantity*leg.lotSize)
+                val adverse=mutableMapOf<String,Double>();val favourable=mutableMapOf<String,Double>()
+                position.legs.forEach{leg->
+                    val q=quote(contracts[leg.right+":"+leg.strike]!!,time)!!
+                    val key=leg.right+":"+leg.strike
+                    adverse[key]=if(leg.action=="BUY")q.low else q.high
+                    favourable[key]=if(leg.action=="BUY")q.high else q.low
                 }
-                val targetTouched=riskReturn>=targetRiskMultiple
-                val reason=when{stopTouched->"STOP (conservative leg-level OHLC)";targetTouched->"TARGET";age>=maxHoldBars->"TIME EXIT";i==underlying.lastIndex-1->"END OF SAMPLE";else->null}
+                val stopTouched=pnl(position.legs,adverse)<=-position.maxLoss*stopRiskMultiple
+                val targetTouched=pnl(position.legs,favourable)>=position.maxLoss*targetRiskMultiple
+                val reason=when{stopTouched->"STOP (conservative adverse OHLC)";targetTouched->"TARGET (favourable OHLC)";age>=maxHoldBars->"TIME EXIT";i==underlying.lastIndex-1->"END OF SAMPLE";else->null}
                 if(reason==null)stillOpen+=position else closePosition(position,i,reason,marks,bar.close)
             }
             open=stillOpen
@@ -131,24 +134,40 @@ object HistoricalOptionsReplayEngine {
             val lower2=strikes.getOrNull(atmIndex-2);val upper2=strikes.getOrNull(atmIndex+2)
             val candidates=mutableListOf<Pair<String,List<PositionLeg>>>()
             fun add(name:String,vararg legs:PositionLeg?){if(legs.all{it!=null})candidates+=name to legs.filterNotNull()}
+            val recent=underlying.subList(max(0,i-19),i+1)
+            val recentRange=(recent.maxOf{it.high}-recent.minOf{it.low})/bar.close
+            val trendGap=abs(fast-slow)/bar.close
+            val rangeRegime=trendGap<0.004&&recentRange<0.045
+            val expansionRegime=recentRange>=0.025
             if(signal=="BULLISH"){
                 add("Long Call",makeLeg("CE","BUY",atm,time))
-                if(upper!=null)add("Bull Call Spread",makeLeg("CE","BUY",atm,time),makeLeg("CE","SELL",upper,time))
+                if(upper!=null)add("Bull Call Debit Spread",makeLeg("CE","BUY",atm,time),makeLeg("CE","SELL",upper,time))
+                if(lower!=null)add("Bull Put Credit Spread",makeLeg("PE","BUY",lower,time),makeLeg("PE","SELL",atm,time))
             }else{
                 add("Long Put",makeLeg("PE","BUY",atm,time))
-                if(lower!=null)add("Bear Put Spread",makeLeg("PE","BUY",atm,time),makeLeg("PE","SELL",lower,time))
+                if(lower!=null)add("Bear Put Debit Spread",makeLeg("PE","BUY",atm,time),makeLeg("PE","SELL",lower,time))
+                if(upper!=null)add("Bear Call Credit Spread",makeLeg("CE","BUY",upper,time),makeLeg("CE","SELL",atm,time))
             }
-            add("Long Straddle",makeLeg("CE","BUY",atm,time),makeLeg("PE","BUY",atm,time))
-            if(lower!=null&&upper!=null)add("Long Strangle",makeLeg("PE","BUY",lower,time),makeLeg("CE","BUY",upper,time))
-            if(lower!=null&&upper!=null&&lower2!=null&&upper2!=null)
+            if(expansionRegime){
+                add("Long Straddle",makeLeg("CE","BUY",atm,time),makeLeg("PE","BUY",atm,time))
+                if(lower!=null&&upper!=null)add("Long Strangle",makeLeg("PE","BUY",lower,time),makeLeg("CE","BUY",upper,time))
+            }
+            if(rangeRegime&&lower!=null&&upper!=null&&lower2!=null&&upper2!=null){
                 add("Iron Condor",makeLeg("PE","BUY",lower2,time),makeLeg("PE","SELL",lower,time),makeLeg("CE","SELL",upper,time),makeLeg("CE","BUY",upper2,time))
+                add("Iron Butterfly",makeLeg("PE","BUY",lower,time),makeLeg("PE","SELL",atm,time),makeLeg("CE","SELL",atm,time),makeLeg("CE","BUY",upper,time))
+            }
             candidates.forEach{(name,legs)->
                 val debit=legs.filter{it.action=="BUY"}.sumOf{it.entry*it.quantity*it.lotSize}
                 val credit=legs.filter{it.action=="SELL"}.sumOf{it.entry*it.quantity*it.lotSize}
                 val width=(legs.map{it.strike}.maxOrNull()?:atm)-(legs.map{it.strike}.minOrNull()?:atm)
                 val maxLoss=when(name){
-                    "Bull Call Spread","Bear Put Spread"->max(1.0,debit-credit+width*0.0)
-                    "Iron Condor"->max(1.0,width*legs.first().lotSize*quantityLots-(credit-debit))
+                    "Bull Call Debit Spread","Bear Put Debit Spread"->max(1.0,debit-credit)
+                    "Bull Put Credit Spread","Bear Call Credit Spread"->max(1.0,width*legs.first().lotSize*quantityLots-(credit-debit))
+                    "Iron Condor"->{
+                        val putWidth=abs(legs[1].strike-legs[0].strike);val callWidth=abs(legs[3].strike-legs[2].strike)
+                        max(1.0,max(putWidth,callWidth)*legs.first().lotSize*quantityLots-(credit-debit))
+                    }
+                    "Iron Butterfly"->max(1.0,width*legs.first().lotSize*quantityLots-(credit-debit))
                     else->max(1.0,debit-credit)
                 }
                 open+=Position(name,signal,i,bar.close,legs,maxLoss)
@@ -157,7 +176,10 @@ object HistoricalOptionsReplayEngine {
         if(underlying.isNotEmpty()){
             val last=underlying.last()
             val marks=markAt(last.timestamp)
-            open.toList().forEach{closePosition(it,underlying.lastIndex,"END OF SAMPLE",marks,last.close)}
+            open.toList().forEach{position->
+                if(position.legs.all{marks.containsKey(it.right+":"+it.strike)})
+                    closePosition(position,underlying.lastIndex,"END OF SAMPLE",marks,last.close)
+            }
         }
         val wins=completed.filter{it.pnl>0};val losses=completed.filter{it.pnl<0}
         val grossWin=wins.sumOf{it.pnl};val grossLoss=abs(losses.sumOf{it.pnl})
