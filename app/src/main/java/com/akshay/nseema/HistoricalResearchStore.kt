@@ -11,6 +11,8 @@ class HistoricalResearchStore(context:Context):SQLiteOpenHelper(context.applicat
   db.execSQL("CREATE TABLE expiry_runs(underlying TEXT NOT NULL,expiry TEXT NOT NULL,timeframe TEXT NOT NULL,downloaded_at INTEGER NOT NULL,underlying_count INTEGER NOT NULL,contract_count INTEGER NOT NULL,status TEXT NOT NULL,note TEXT NOT NULL,PRIMARY KEY(underlying,expiry,timeframe))")
   db.execSQL("CREATE TABLE option_candles(underlying TEXT NOT NULL,expiry TEXT NOT NULL,timeframe TEXT NOT NULL,instrument_key TEXT NOT NULL,trading_symbol TEXT NOT NULL,right_type TEXT NOT NULL,strike REAL NOT NULL,lot_size INTEGER NOT NULL,timestamp TEXT NOT NULL,open REAL NOT NULL,high REAL NOT NULL,low REAL NOT NULL,close REAL NOT NULL,volume REAL NOT NULL,open_interest REAL NOT NULL,PRIMARY KEY(underlying,expiry,timeframe,instrument_key,timestamp))")
   db.execSQL("CREATE INDEX idx_option_research_contract ON option_candles(underlying,expiry,timeframe,right_type,strike,timestamp)")
+  db.execSQL("CREATE TABLE underlying_candles(underlying TEXT NOT NULL,expiry TEXT NOT NULL,timeframe TEXT NOT NULL,timestamp TEXT NOT NULL,open REAL NOT NULL,high REAL NOT NULL,low REAL NOT NULL,close REAL NOT NULL,volume REAL NOT NULL,PRIMARY KEY(underlying,expiry,timeframe,timestamp))")
+  db.execSQL("CREATE TABLE strategy_evidence(underlying TEXT NOT NULL,timeframe TEXT NOT NULL,strategy TEXT NOT NULL,expiries INTEGER NOT NULL,trades INTEGER NOT NULL,wins INTEGER NOT NULL,losses INTEGER NOT NULL,win_rate REAL NOT NULL,expectancy REAL NOT NULL,profit_factor REAL NOT NULL,net_pnl REAL NOT NULL,max_drawdown REAL NOT NULL,verdict TEXT NOT NULL,updated_at INTEGER NOT NULL,PRIMARY KEY(underlying,timeframe,strategy))")
  }
  override fun onUpgrade(db:SQLiteDatabase,oldVersion:Int,newVersion:Int){}
  fun saveExpiry(underlying:String,expiry:String,timeframe:String,underlyingCount:Int,contractCount:Int,status:String,note:String=""){
@@ -32,6 +34,39 @@ class HistoricalResearchStore(context:Context):SQLiteOpenHelper(context.applicat
    }
    db.setTransactionSuccessful()
   }finally{db.endTransaction()}
+ }
+
+ fun saveUnderlying(underlying:String,expiry:String,timeframe:String,bars:List<OptionCandle>){
+  val db=writableDatabase;db.beginTransaction()
+  try{
+   bars.forEach{bar->
+    if(bar.open<=0||bar.close<=0||bar.high<bar.low)return@forEach
+    val v=ContentValues().apply{put("underlying",underlying);put("expiry",expiry);put("timeframe",timeframe);put("timestamp",bar.timestamp);put("open",bar.open);put("high",bar.high);put("low",bar.low);put("close",bar.close);put("volume",bar.volume)}
+    db.insertWithOnConflict("underlying_candles",null,v,SQLiteDatabase.CONFLICT_REPLACE)
+   }
+   db.setTransactionSuccessful()
+  }finally{db.endTransaction()}
+ }
+ fun saveEvidence(underlying:String,evidence:List<HistoricalStrategyResearchEngine.Evidence>){
+  val db=writableDatabase;db.beginTransaction()
+  try{
+   evidence.forEach{e->
+    val v=ContentValues().apply{
+     put("underlying",underlying);put("timeframe",e.timeframe);put("strategy",e.strategy);put("expiries",e.expiries);put("trades",e.trades)
+     put("wins",e.wins);put("losses",e.losses);put("win_rate",e.winRate);put("expectancy",e.expectancy);put("profit_factor",e.profitFactor)
+     put("net_pnl",e.netPnl);put("max_drawdown",e.maxDrawdown);put("verdict",e.verdict);put("updated_at",System.currentTimeMillis())
+    }
+    db.insertWithOnConflict("strategy_evidence",null,v,SQLiteDatabase.CONFLICT_REPLACE)
+   }
+   db.setTransactionSuccessful()
+  }finally{db.endTransaction()}
+ }
+ fun bestEvidence(underlying:String,timeframe:String?=null):List<HistoricalStrategyResearchEngine.Evidence>{
+  val out=mutableListOf<HistoricalStrategyResearchEngine.Evidence>()
+  val sql="SELECT strategy,timeframe,expiries,trades,wins,losses,win_rate,expectancy,profit_factor,net_pnl,max_drawdown,verdict FROM strategy_evidence WHERE underlying=?"+(if(timeframe==null)"" else " AND timeframe=?")+" ORDER BY expectancy DESC"
+  val args=if(timeframe==null)arrayOf(underlying) else arrayOf(underlying,timeframe)
+  readableDatabase.rawQuery(sql,args).use{c->while(c.moveToNext())out+=HistoricalStrategyResearchEngine.Evidence(c.getString(0),c.getString(1),c.getInt(2),c.getInt(3),c.getInt(4),c.getInt(5),c.getDouble(6),c.getDouble(7),c.getDouble(8),c.getDouble(9),c.getDouble(10),c.getString(11))}
+  return out
  }
  fun savedExpiryCount(underlying:String):Int=readableDatabase.rawQuery("SELECT COUNT(DISTINCT expiry) FROM expiry_runs WHERE underlying=?",arrayOf(underlying)).use{if(it.moveToFirst())it.getInt(0) else 0}
  fun savedCandleCount(underlying:String):Long=readableDatabase.rawQuery("SELECT COUNT(*) FROM option_candles WHERE underlying=?",arrayOf(underlying)).use{if(it.moveToFirst())it.getLong(0) else 0L}
