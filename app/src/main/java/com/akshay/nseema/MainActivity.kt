@@ -319,8 +319,8 @@ class MainActivity:Activity(){
    }
    elevation=dp(5).toFloat()
   }
-  val navIcons=listOf("⌂","↗","◇","⌕","⚙")
-  val navLabels=listOf("Home","Trend Bias","Patterns","Stock Insights","Settings")
+  val navIcons=listOf("⌂","↗","◇","⌕","▱","⚙")
+  val navLabels=listOf("Home","Trend Bias","Patterns","Stock Insights","F&O","Settings")
   navLabels.forEachIndexed{index,label->
    val target=label
    val selectedTab=page==target
@@ -362,7 +362,7 @@ class MainActivity:Activity(){
     card("EMA 200",if(s.ema200Available&&s.e200>0)money(s.e200) else "Not available")
    }
    content.addView(btn("Retry stock details",true){render("Details")})
-  };"Trend Bias"->trendBiasPage();"Patterns"->chartPatternsPage();"Pattern Analysis"->patternAnalysisPage();"Stock Insights"->stockInsightsPage();"Logs"->logsPage();"Alerts"->alerts();"Theme"->theme();"ThemePalette"->theme();"Prototype"->prototypeHub();"PrototypePage"->prototypePage()}
+  };"Trend Bias"->trendBiasPage();"Patterns"->chartPatternsPage();"Pattern Analysis"->patternAnalysisPage();"Stock Insights"->stockInsightsPage();"F&O"->fnoStocksPage();"F&O Stock"->fnoStockDetailPage();"Logs"->logsPage();"Alerts"->alerts();"Theme"->theme();"ThemePalette"->theme();"Prototype"->prototypeHub();"PrototypePage"->prototypePage()}
   suppressRenderFade=false
  }
  private inner class MarketMoodGaugeView(context:android.content.Context,private val score:Int,private val mood:String,private val bullish:Int,private val bearish:Int,private val neutral:Int):View(context){
@@ -3900,6 +3900,104 @@ private fun homeStockSearch(){
    }
   }
  }
+
+  private var fnoSearchQuery=""
+  private var fnoSelectedStock:FnoEquity?=null
+  private var fnoLoading=false
+  private var fnoStatus="Refresh the NSE F&O universe to load eligible equity derivatives."
+
+  private fun fnoStocksPage(){
+   heading("F&O Stocks","NSE equity derivatives · Options analysis & paper strategies")
+   val cached=FnoUniverseRepository.readCache(this)
+   val updated=prefs.getLong("nse_fno_universe_updated_at",0L)
+   premiumHero("NSE F&O universe","Equity derivatives only · CE + PE contracts",cached.size.toString(),"F&O STOCKS")
+   val summary=LinearLayout(this).apply{orientation=0;gravity=Gravity.CENTER_VERTICAL}
+   listOf(Triple("F&O stocks",cached.size.toString(),accent),Triple("Live chain","Phase 2",muted()),Triple("Paper only","Enabled",positive())).forEach{item->
+    val box=LinearLayout(this).apply{orientation=1;setPadding(dp(10),dp(10),dp(8),dp(10));background=glassPanel(panel(),12)}
+    box.addView(txt(item.first.uppercase(Locale.US),8f,muted(),true))
+    box.addView(txt(item.second,14f,item.third,true))
+    summary.addView(box,LinearLayout.LayoutParams(0,-2,1f).apply{marginEnd=dp(5)})
+   }
+   content.addView(summary,LinearLayout.LayoutParams(-1,-2).apply{bottomMargin=dp(8)})
+   val refresh=btn(if(fnoLoading)"Refreshing F&O universe…" else "↻  Refresh F&O universe",true){
+    if(!fnoLoading){
+     fnoLoading=true;fnoStatus="Downloading latest NSE instrument master…";render("F&O")
+     thread(name="fno-universe-refresh"){
+      try{
+       val rows=FnoUniverseRepository.fetchCurrentNseFnoUniverse()
+       FnoUniverseRepository.cache(this,rows)
+       prefs.edit().putLong("nse_fno_universe_updated_at",System.currentTimeMillis()).apply()
+       runOnUiThread{fnoLoading=false;fnoStatus=if(rows.isEmpty())"No eligible NSE equity option contracts were found. Check instrument-master schema." else "Updated successfully · "+rows.size+" F&O equities";render("F&O")}
+      }catch(e:Exception){
+       runOnUiThread{fnoLoading=false;fnoStatus="Refresh failed: "+(e.message?:e.javaClass.simpleName).take(150);render("F&O")}
+      }
+     }
+    }
+   }
+   refresh.isEnabled=!fnoLoading
+   content.addView(refresh,LinearLayout.LayoutParams(-1,-2).apply{bottomMargin=dp(6)})
+   card("UNIVERSE STATUS",fnoStatus)
+   if(updated>0L){
+    val stamp=java.time.Instant.ofEpochMilli(updated).atZone(java.time.ZoneId.of("Asia/Kolkata")).format(java.time.format.DateTimeFormatter.ofPattern("dd MMM yyyy · HH:mm"))
+    txt("Last updated · "+stamp,9f,muted()).also{content.addView(it)}
+   }
+   val search=EditText(this).apply{
+    hint="Search F&O stock (e.g. SBIN, RELIANCE)";isSingleLine=true;textSize=12f
+    setTextColor(ink());setHintTextColor(muted());background=glassPanel(panel(),14)
+    setPadding(dp(13),dp(11),dp(13),dp(11));setText(fnoSearchQuery)
+    addTextChangedListener(object:android.text.TextWatcher{
+     override fun beforeTextChanged(s:CharSequence?,start:Int,count:Int,after:Int){}
+     override fun onTextChanged(s:CharSequence?,start:Int,before:Int,count:Int){fnoSearchQuery=s?.toString().orEmpty();renderFnoRows(FnoUniverseRepository.readCache(this@MainActivity))}
+     override fun afterTextChanged(s:android.text.Editable?){}
+    })
+   }
+   content.addView(search,LinearLayout.LayoutParams(-1,-2).apply{topMargin=dp(8);bottomMargin=dp(8)})
+   fnoRowsContainer=LinearLayout(this).apply{orientation=1}
+   content.addView(fnoRowsContainer)
+   renderFnoRows(cached)
+  }
+
+  private var fnoRowsContainer:LinearLayout?=null
+  private fun renderFnoRows(stocks:List<FnoEquity>){
+   val target=fnoRowsContainer?:return
+   target.removeAllViews()
+   val filtered=stocks.filter{it.symbol.contains(fnoSearchQuery,true)||it.name.contains(fnoSearchQuery,true)}
+   target.addView(txt("F&O STOCK UNIVERSE · "+filtered.size,9f,muted(),true).apply{setPadding(dp(2),dp(5),dp(2),dp(7))})
+   if(filtered.isEmpty()){
+    target.addView(txt(if(stocks.isEmpty())"No F&O list loaded yet. Tap Refresh F&O universe." else "No matching F&O stocks.",11f,muted()).apply{setPadding(dp(4),dp(12),dp(4),dp(12))})
+    return
+   }
+   filtered.take(250).forEach{stock->
+    val item=LinearLayout(this).apply{orientation=0;gravity=Gravity.CENTER_VERTICAL;setPadding(dp(12),dp(11),dp(10),dp(11));background=glassPanel(panel(),12);isClickable=true;isFocusable=true}
+    val info=LinearLayout(this).apply{orientation=1}
+    info.addView(txt(stock.symbol,12f,ink(),true))
+    info.addView(txt("Lot size "+stock.lotSize+" · "+stock.expiries.size+" active expiries",9f,muted()))
+    item.addView(info,LinearLayout.LayoutParams(0,-2,1f))
+    item.addView(btn("Options  ›",false){fnoSelectedStock=stock;render("F&O Stock")})
+    item.setOnClickListener{fnoSelectedStock=stock;render("F&O Stock")}
+    target.addView(item,LinearLayout.LayoutParams(-1,-2).apply{bottomMargin=dp(6)})
+   }
+   if(filtered.size>250)target.addView(txt("Showing first 250 results. Use search to find another stock.",9f,muted()))
+  }
+
+  private fun fnoStockDetailPage(){
+   val stock=fnoSelectedStock
+   if(stock==null){render("F&O");return}
+   content.addView(btn("←  F&O Stocks",false){render("F&O")})
+   heading(stock.symbol,"NSE equity options · Lot size "+stock.lotSize)
+   premiumHero(stock.symbol+" Options Analysis","Instrument key · "+stock.underlyingKey,stock.expiries.size.toString(),"ACTIVE EXPIRIES")
+   card("OPTIONS WORKSPACE","Phase 1 has connected the F&O stock universe and stock-specific entry point. Phase 2 will add live option chain, expiry selection, ATM/ITM/OTM contracts, OI, IV and Greeks.")
+   val expiryText=stock.expiries.sorted().joinToString("\n"){value->
+    runCatching{java.time.Instant.ofEpochMilli(value).atZone(java.time.ZoneId.of("Asia/Kolkata")).toLocalDate().toString()}.getOrDefault(value.toString())
+   }.ifBlank{"No active expiry dates supplied by the instrument master."}
+   card("AVAILABLE EXPIRIES",expiryText)
+   card("CONTRACT COVERAGE","Call contracts: "+stock.callContracts+" · Put contracts: "+stock.putContracts)
+   content.addView(btn("Option Chain · Phase 2",true){toast("Live option chain is scheduled for Phase 2.")})
+   content.addView(btn("Strategy Lab · Phase 3",false){toast("Strategy Lab is scheduled for Phase 3.")})
+   content.addView(btn("Historical Backtest · Phase 4",false){toast("Expired-option historical validation is scheduled for Phase 4.")})
+   content.addView(btn("Paper Trading · Phase 5",false){toast("Paper trading is scheduled for Phase 5.")})
+  }
+
      private val stockInsightsTimeframes=listOf("30 Min","1 Hour","2 Hour","4 Hour","Daily","Weekly","Monthly")
   private fun stockInsightsUniverse(universe:String=insightsUniverse):List<Stock>{
    val map=linkedMapOf<String,Stock>()
