@@ -91,6 +91,46 @@ object FnoUniverseRepository {
             .sortedBy { it.symbol }
     }
 
+
+    private fun getJson(url: String, token: String): JSONObject {
+        val connection = (URL(url).openConnection() as HttpURLConnection).apply {
+            connectTimeout = 15000
+            readTimeout = 20000
+            requestMethod = "GET"
+            setRequestProperty("Accept", "application/json")
+            setRequestProperty("Authorization", "Bearer $token")
+        }
+        try {
+            val body = connection.inputStream.bufferedReader().use { it.readText() }
+            val json = JSONObject(body)
+            if (!json.optString("status").equals("success", true)) {
+                throw IllegalStateException(json.optString("message").ifBlank { "Upstox request failed" })
+            }
+            return json
+        } catch (e: java.io.IOException) {
+            val error = runCatching { connection.errorStream?.bufferedReader()?.use { it.readText() } }.getOrNull()
+            throw IllegalStateException("Upstox HTTP ${connection.responseCode}: ${error?.take(180) ?: e.message}", e)
+        } finally {
+            connection.disconnect()
+        }
+    }
+
+    fun fetchOptionExpiries(token: String, underlyingKey: String): List<String> {
+        val key = java.net.URLEncoder.encode(underlyingKey, "UTF-8")
+        val data = getJson("https://api.upstox.com/v2/option/contract?instrument_key=$key", token)
+            .optJSONArray("data") ?: JSONArray()
+        return (0 until data.length()).mapNotNull { i ->
+            data.optJSONObject(i)?.optString("expiry")?.takeIf { it.matches(Regex("\\d{4}-\\d{2}-\\d{2}")) }
+        }.distinct().sorted()
+    }
+
+    fun fetchOptionChain(token: String, underlyingKey: String, expiry: String): JSONArray {
+        val key = java.net.URLEncoder.encode(underlyingKey, "UTF-8")
+        val date = java.net.URLEncoder.encode(expiry, "UTF-8")
+        return getJson("https://api.upstox.com/v2/option/chain?instrument_key=$key&expiry_date=$date", token)
+            .optJSONArray("data") ?: JSONArray()
+    }
+
     fun cache(context: Context, stocks: List<FnoEquity>) {
         val array = JSONArray()
         stocks.forEach { array.put(it.toJson()) }
