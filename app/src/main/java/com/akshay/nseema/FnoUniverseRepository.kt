@@ -1,10 +1,15 @@
 package com.akshay.nseema
 
 import android.content.Context
+import android.util.JsonReader
 import org.json.JSONArray
 import org.json.JSONObject
+import java.io.InputStreamReader
 import java.net.HttpURLConnection
 import java.net.URL
+import java.time.LocalDate
+import java.time.ZoneOffset
+import java.time.format.DateTimeParseException
 import java.util.zip.GZIPInputStream
 
 data class FnoEquity(
@@ -28,7 +33,7 @@ data class FnoEquity(
     companion object {
         fun fromJson(o: JSONObject) = FnoEquity(
             o.optString("symbol"), o.optString("name"), o.optString("underlying_key"),
-            o.optInt("lot_size"), (0 until o.optJSONArray("expiries").let { it?.length() ?: 0 })
+            o.optInt("lot_size"), (0 until (o.optJSONArray("expiries")?.length() ?: 0))
                 .mapNotNull { i -> o.optJSONArray("expiries")?.optLong(i)?.takeIf { it > 0L } },
             o.optInt("call_contracts"), o.optInt("put_contracts")
         )
@@ -38,50 +43,148 @@ data class FnoEquity(
 object FnoUniverseRepository {
     private const val MASTER_URL = "https://assets.upstox.com/market-quote/instruments/exchange/NSE.json.gz"
 
+    private data class MutableRow(
+        val symbol: String,
+        var name: String,
+        var key: String,
+        var lot: Int,
+        val expiries: MutableSet<Long> = linkedSetOf(),
+        var calls: Int = 0,
+        var puts: Int = 0
+    )
+
+    /**
+     * Stream the large compressed instrument master one JSON object at a time.
+     * Avoids holding the compressed bytes, decompressed String and full JSONArray
+     * in memory simultaneously (which could cause an OOM on Android devices).
+     */
     fun fetchCurrentNseFnoUniverse(): List<FnoEquity> {
         val connection = (URL(MASTER_URL).openConnection() as HttpURLConnection).apply {
             connectTimeout = 20000
             readTimeout = 45000
             requestMethod = "GET"
             setRequestProperty("Accept", "application/json")
+            useCaches = false
         }
         try {
-            val bytes = connection.inputStream.use { input ->
-                GZIPInputStream(input).use { it.readBytes() }
+            val code = connection.responseCode
+            if (code !in 200..299) {
+                val detail = runCatching {
+                    connection.errorStream?.bufferedReader()?.use { it.readText() }
+                }.getOrNull()?.take(180)
+                throw IllegalStateException("Instrument master HTTP $code" +
+                    if (detail.isNullOrBlank()) "" else ": $detail")
             }
-            return parseCurrentNseFnoUniverse(String(bytes, Charsets.UTF_8), System.currentTimeMillis())
+            val now = System.currentTimeMillis()
+            val grouped = linkedMapOf<String, MutableRow>()
+            GZIPInputStream(connection.inputStream).use { gzip ->
+                JsonReader(InputStreamReader(gzip, Charsets.UTF_8)).use { reader ->
+                    reader.isLenient = false
+                    reader.beginArray()
+                    while (reader.hasNext()) {
+                        readInstrument(reader, grouped, now)
+                    }
+                    reader.endArray()
+                }
+            }
+            return grouped.values
+                .filter { it.calls > 0 && it.puts > 0 && it.key.isNotBlank() }
+                .map { FnoEquity(it.symbol, it.name, it.key, it.lot, it.expiries.sorted(), it.calls, it.puts) }
+                .sortedBy { it.symbol }
         } finally {
             connection.disconnect()
         }
     }
 
+    private fun readInstrument(
+        reader: JsonReader,
+        grouped: MutableMap<String, MutableRow>,
+        nowMillis: Long
+    ) {
+        var exchange = ""
+        var segment = ""
+        var underlyingType = ""
+        var type = ""
+        var symbol = ""
+        var name = ""
+        var underlyingKey = ""
+        var lotSize = 0
+        var expiry = 0L
+
+        reader.beginObject()
+        while (reader.hasNext()) {
+            when (reader.nextName()) {
+                "exchange" -> exchange = readScalar(reader)
+                "segment" -> segment = readScalar(reader)
+                "underlying_type" -> underlyingType = readScalar(reader)
+                "instrument_type" -> type = readScalar(reader).uppercase()
+                "underlying_symbol" -> symbol = readScalar(reader)
+                "underlying_name" -> name = readScalar(reader)
+                "name" -> if (name.isBlank()) name = readScalar(reader) else reader.skipValue()
+                "underlying_key" -> underlyingKey = readScalar(reader)
+                "lot_size" -> lotSize = readScalar(reader).toIntOrNull() ?: 0
+                "expiry" -> expiry = parseExpiry(readScalar(reader))
+                else -> reader.skipValue()
+            }
+        }
+        reader.endObject()
+
+        if (!exchange.equals("NSE", true) ||
+            !segment.equals("NSE_FO", true) ||
+            !underlyingType.equals("EQUITY", true) ||
+            (type != "CE" && type != "PE")
+        ) return
+
+        val cleanSymbol = symbol.trim().uppercase()
+        if (cleanSymbol.isBlank() || cleanSymbol.contains("ETF") || cleanSymbol.endsWith("BEES")) return
+        if (underlyingKey.isBlank() || (expiry > 0L && expiry < nowMillis)) return
+
+        val item = grouped.getOrPut(cleanSymbol) {
+            MutableRow(cleanSymbol, name.ifBlank { cleanSymbol }, underlyingKey, lotSize)
+        }
+        if (item.key.isBlank()) item.key = underlyingKey
+        if (item.lot == 0) item.lot = lotSize
+        if (expiry > 0L) item.expiries.add(expiry)
+        if (type == "CE") item.calls++ else item.puts++
+    }
+
+    private fun readScalar(reader: JsonReader): String = when (reader.peek()) {
+        android.util.JsonToken.NULL -> { reader.nextNull(); "" }
+        android.util.JsonToken.STRING, android.util.JsonToken.NUMBER -> reader.nextString()
+        android.util.JsonToken.BOOLEAN -> reader.nextBoolean().toString()
+        else -> { reader.skipValue(); "" }
+    }
+
+    private fun parseExpiry(value: String): Long {
+        value.toLongOrNull()?.let { return it }
+        return try {
+            LocalDate.parse(value).atStartOfDay().toInstant(ZoneOffset.UTC).toEpochMilli()
+        } catch (_: DateTimeParseException) {
+            0L
+        }
+    }
+
+    // Kept for deterministic parser tests and small fixtures.
     fun parseCurrentNseFnoUniverse(json: String, nowMillis: Long = System.currentTimeMillis()): List<FnoEquity> {
         val rows = JSONArray(json)
-        data class MutableRow(
-            val symbol: String, var name: String, var key: String, var lot: Int,
-            val expiries: MutableSet<Long> = linkedSetOf(), var calls: Int = 0, var puts: Int = 0
-        )
         val grouped = linkedMapOf<String, MutableRow>()
         for (i in 0 until rows.length()) {
             val row = rows.optJSONObject(i) ?: continue
-            if (!row.optString("exchange").equals("NSE", true)) continue
-            if (!row.optString("segment").equals("NSE_FO", true)) continue
-            if (!row.optString("underlying_type").equals("EQUITY", true)) continue
+            val exchange = row.optString("exchange")
+            val segment = row.optString("segment")
+            val underlyingType = row.optString("underlying_type")
             val type = row.optString("instrument_type").uppercase()
-            if (type != "CE" && type != "PE") continue
-            val symbol = (row.optString("underlying_symbol").ifBlank {
-                row.optString("underlying_name").ifBlank { row.optString("name") }
-            }).trim().uppercase()
-            if (symbol.isBlank() || symbol.contains("ETF") || symbol.endsWith("BEES")) continue
-            val underlyingKey = row.optString("underlying_key").trim()
-            if (underlyingKey.isBlank()) continue
+            if (!exchange.equals("NSE", true) || !segment.equals("NSE_FO", true) ||
+                !underlyingType.equals("EQUITY", true) || (type != "CE" && type != "PE")) continue
+            val symbol = row.optString("underlying_symbol").trim().uppercase()
+            val key = row.optString("underlying_key").trim()
             val expiry = row.optLong("expiry", 0L)
-            if (expiry > 0L && expiry < nowMillis) continue
+            if (symbol.isBlank() || symbol.contains("ETF") || symbol.endsWith("BEES") ||
+                key.isBlank() || (expiry > 0L && expiry < nowMillis)) continue
             val item = grouped.getOrPut(symbol) {
                 MutableRow(symbol, row.optString("underlying_name").ifBlank { symbol },
-                    underlyingKey, row.optInt("lot_size", 0))
+                    key, row.optInt("lot_size", 0))
             }
-            if (item.key.isBlank()) item.key = underlyingKey
             if (item.lot == 0) item.lot = row.optInt("lot_size", 0)
             if (expiry > 0L) item.expiries.add(expiry)
             if (type == "CE") item.calls++ else item.puts++
@@ -90,7 +193,6 @@ object FnoUniverseRepository {
             .map { FnoEquity(it.symbol, it.name, it.key, it.lot, it.expiries.sorted(), it.calls, it.puts) }
             .sortedBy { it.symbol }
     }
-
 
     private fun getJson(url: String, token: String): JSONObject {
         val connection = (URL(url).openConnection() as HttpURLConnection).apply {
