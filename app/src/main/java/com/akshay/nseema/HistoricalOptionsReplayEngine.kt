@@ -98,7 +98,9 @@ object HistoricalOptionsReplayEngine {
             val price=series.candles.firstOrNull{it.timestamp==time}?.open?.takeIf{it>0}?:return null
             return PositionLeg(right,action,strike,price,quantityLots,series.lotSize)
         }
-        for(i in 51 until (underlying.lastIndex-1)){
+        val fastPeriod=if(timeframe.equals("POSITIONAL",true))10 else 20
+        val slowPeriod=if(timeframe.equals("POSITIONAL",true))20 else 50
+        for(i in (slowPeriod+1) until (underlying.lastIndex-1)){
             val bar=underlying[i];val time=bar.timestamp
             val marks=markAt(time)
             val stillOpen=mutableListOf<Position>()
@@ -121,8 +123,8 @@ object HistoricalOptionsReplayEngine {
                 if(reason==null)stillOpen+=position else closePosition(position,i,reason,marks,bar.close)
             }
             open=stillOpen
-            val prevFast=ema(spot,i-1,20);val prevSlow=ema(spot,i-1,50)
-            val fast=ema(spot,i,20);val slow=ema(spot,i,50)
+            val prevFast=ema(spot,i-1,fastPeriod);val prevSlow=ema(spot,i-1,slowPeriod)
+            val fast=ema(spot,i,fastPeriod);val slow=ema(spot,i,slowPeriod)
             val signal=when{
                 prevFast<=prevSlow&&fast>slow->"BULLISH"
                 prevFast>=prevSlow&&fast<slow->"BEARISH"
@@ -191,7 +193,7 @@ object HistoricalOptionsReplayEngine {
         val pf=if(grossLoss>0)grossWin/grossLoss else if(grossWin>0)Double.POSITIVE_INFINITY else 0.0
         val net=completed.sumOf{it.pnl}
         val coverage=if(completed.isEmpty())"No complete synchronized signal/contract observations; no performance conclusion."
-            else "Actual option candle coverage: "+contracts.size+" contracts · "+byTime.size+" timestamps with option observations. Strategy signals use completed underlying EMA20/50 cross events; OI/IV/Greeks are not backfilled."
+            else "Actual option candle coverage: "+contracts.size+" contracts · "+byTime.size+" timestamps with option observations. Strategy signals use completed underlying timeframe-specific EMA cross events (20/50 intraday; 10/20 positional); OI/IV/Greeks are not backfilled."
         return Summary(expiry,timeframe,completed,net,if(completed.isEmpty())0.0 else wins.size*100.0/completed.size,pf,maxDd,breakdown,coverage)
     }
 
