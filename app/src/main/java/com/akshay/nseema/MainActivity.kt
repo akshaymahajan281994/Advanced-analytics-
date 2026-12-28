@@ -4701,8 +4701,8 @@ private fun homeStockSearch(){
         "\nCompleted expiries discovered · "+expiryBatch.size+" / 12 · Contracts discovered · "+totalContracts+
         "\nCE/PE contracts analysed · "+successfulContracts+
         "\n\n"+(if(validationReport.isBlank())"No validation samples were available." else validationReport)+
-        "\n\nEXPIRY-WISE SUMMARY\n"+expiryReports.join("\n\n")+
-        "\n\nHISTORICAL OI SNAPSHOTS\n"+oiReports.join("\n")+
+        "\n\nEXPIRY-WISE SUMMARY\n"+expiryReports.joinToString("\n\n")+
+        "\n\nHISTORICAL OI SNAPSHOTS\n"+oiReports.joinToString("\n")+
         "\n\nMETHOD\nActual expired-option OHLC. Each expiry uses historical spot for strike selection. Intraday and positional results are separate. Holdout metrics are chronological; historical OI/IV gaps are not fabricated. Daily Greeks are model-reconstructed, not exchange snapshots."
        runOnUiThread{progress.progress=100;progress.setMessage("Analysis complete · all available expiry data processed.");progress.dismiss();if(!isFinishing)themedDialog().setTitle(stock.symbol+" · 12-Expiry Review").setMessage(report).setPositiveButton("Close",null).show()}
       }catch(e:Exception){
