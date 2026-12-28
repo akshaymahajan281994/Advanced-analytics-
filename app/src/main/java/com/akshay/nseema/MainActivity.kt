@@ -4267,6 +4267,11 @@ private fun homeStockSearch(){
     val count=(lots.text.toString().toIntOrNull()?:1).coerceIn(1,100);val name=names[strategySpinner.selectedItemPosition]
     val strategy=OptionsIntelligenceEngine.buildStrategy(name,chain,spot,stock.lotSize,count)
     if(strategy==null){toast("Live premiums or required strikes are unavailable.");return@setOnClickListener}
+    if(!OptionsIntelligenceEngine.isEconomicallyViable(strategy)){
+     themedDialog().setTitle("Strategy rejected").setMessage(OptionsIntelligenceEngine.describe(strategy,spot))
+      .setPositiveButton("OK",null).show()
+     return@setOnClickListener
+    }
     val position=PaperTradingRepository.open(this,stock.symbol,fnoSelectedExpiry,name,strategy)
     if(position==null){toast("Insufficient virtual capital for the estimated risk reserve.");return@setOnClickListener}
     dialog.dismiss();toast("Paper position opened · "+position.id.take(8));render("Paper Trading")
@@ -4374,7 +4379,9 @@ private fun homeStockSearch(){
     val count=(lots.text.toString().toIntOrNull()?:1).coerceIn(1,100)
     val strategy=OptionsIntelligenceEngine.buildStrategy(names[spinner.selectedItemPosition],chain,spot,stock.lotSize,count)
     if(strategy==null){toast("Missing premiums or insufficient strikes for this strategy.");return@setOnClickListener}
-    themedDialog().setTitle(names[spinner.selectedItemPosition]+" · "+stock.symbol).setMessage(OptionsIntelligenceEngine.describe(strategy,spot)).setPositiveButton("OK",null).show()
+    themedDialog().setTitle(names[spinner.selectedItemPosition]+" · "+stock.symbol)
+     .setMessage(OptionsIntelligenceEngine.describe(strategy,spot))
+     .setPositiveButton("OK",null).show()
    }}
    dialog.show()
   }
