@@ -27,7 +27,8 @@ data class UnderlyingContext(
  val patternDirection:String?,
  val patternStatus:String?,
  val patternQuality:Int?,
- val asOf:String
+ val asOf:String,
+ val patternTimeframe:String="Daily"
 )
 data class OptionsRecommendation(
  val name:String,val bias:String,val rationale:String,val riskNote:String,val strategy:OptionsStrategy,
@@ -130,10 +131,10 @@ data class OptionsRecommendation(
      flowCoverage++
      val premiumMove=(x.ltp/x.close-1.0)*100.0
      when{
-      delta>0&&premiumMove>0.15->{if(isCall)bullishFlow+=delta else bullishFlow+=delta}
-      delta>0&&premiumMove< -0.15->{if(isCall)bearishFlow+=delta else bearishFlow+=delta;if(isCall)callWriting+=delta else putWriting+=delta}
-      delta<0&&premiumMove>0.15->{if(isCall)bearishFlow+=abs(delta) else bullishFlow+=abs(delta);if(isCall)callUnwind+=abs(delta) else putUnwind+=abs(delta)}
-      delta<0&&premiumMove< -0.15->{if(isCall)bearishFlow+=abs(delta) else bearishFlow+=abs(delta);if(isCall)callUnwind+=abs(delta) else putUnwind+=abs(delta)}
+      delta>0&&premiumMove>0.15->{if(isCall)bullishFlow+=delta else bearishFlow+=delta}
+      delta>0&&premiumMove< -0.15->{if(isCall){bearishFlow+=delta;callWriting+=delta}else{bullishFlow+=delta;putWriting+=delta}}
+      delta<0&&premiumMove>0.15->{if(isCall)bullishFlow+=abs(delta) else bearishFlow+=abs(delta);if(isCall)callUnwind+=abs(delta) else putUnwind+=abs(delta)}
+      delta<0&&premiumMove< -0.15->{if(isCall)bearishFlow+=abs(delta) else bullishFlow+=abs(delta);if(isCall)callUnwind+=abs(delta) else putUnwind+=abs(delta)}
      }
     }
    }
@@ -142,7 +143,7 @@ data class OptionsRecommendation(
   val flowTotal=bullishFlow+bearishFlow
   val flowScore=if(flowTotal>0)(50.0+50.0*(bullishFlow-bearishFlow)/flowTotal).coerceIn(0.0,100.0) else null
   val pcrScore=((pcr-0.70)/0.60*100.0).coerceIn(0.0,100.0)
-  val chainScore=if(flowScore!=null)flowScore*0.72+pcrScore*0.28 else pcrScore
+  // PCR is aggregate positioning context, not a directional flow signal by itself.\n  // Only price-confirmed OI build-up/unwinding determines the directional option-flow score.\n  val chainScore=flowScore?:50.0
   val technicalScore=context?.trendScore?.toDouble()?.takeIf{it in 0.0..100.0}
   val rsiScore=context?.rsi14?.takeIf{it.isFinite()}?.let{(50.0+(it-50.0)*1.15).coerceIn(0.0,100.0)}
   val macdScore=context?.macdHistogram?.takeIf{it.isFinite()}?.let{if(it>0)65.0 else if(it<0)35.0 else 50.0}
@@ -157,7 +158,7 @@ data class OptionsRecommendation(
   val availableWeight=factors.sumOf{it.first}
   if(availableWeight==0)return emptyList()
   val directionalScore=factors.sumOf{it.first*it.second!!}/availableWeight
-  val chainBias=when{chainScore>=58.0->"Bullish";chainScore<=42.0->"Bearish";else->"Neutral"}
+  val chainBias=when{flowScore==null->"Neutral";chainScore>=58.0->"Bullish";chainScore<=42.0->"Bearish";else->"Neutral"}
   val technicalBias=when{technicalScore==null->"Unavailable";technicalScore>=58.0->"Bullish";technicalScore<=42.0->"Bearish";else->"Neutral"}
   val patternBias=context?.patternDirection?.lowercase(Locale.US)?.let{when(it){"bullish"->"Bullish";"bearish"->"Bearish";else->"Neutral"}}?:"Unavailable"
   val directionalVotes=listOf(chainBias,technicalBias,patternBias).filter{it=="Bullish"||it=="Bearish"}.distinct()
@@ -205,7 +206,7 @@ data class OptionsRecommendation(
     if(momentumScore!=null)append(" · momentum ").append(String.format(Locale.US,"%.0f",momentumScore)).append("/100")
     if(context?.patternName!=null)append(" · chart pattern ").append(context.patternName).append(" (").append(context.patternStatus).append(", quality ").append(context.patternQuality?:0).append("/100)")
    }
-   val rationale=(if(hasConflict)"Conflicting evidence: "+directionalVotes.joinToString(" vs ")+" across option flow, underlying trend and chart pattern. Treat this as a mixed setup; directional conviction is withheld. " else why+" ")+ "Full-chain PCR "+String.format(Locale.US,"%.2f",pcr)+" · Option-flow bias "+chainBias+
+   val rationale=(if(hasConflict)"Underlying and option-flow signals disagree. Wait for confirmation before taking a directional view. " else why+" ")+ "Option-flow bias "+chainBias+" · Full-chain PCR "+String.format(Locale.US,"%.2f",pcr)+" (context only; not a standalone bearish signal)"+
     (context?.let{" · Underlying "+it.trendLabel+(it.rsi14?.let{" · RSI "+String.format(Locale.US,"%.1f",it)}?:"")+(it.adx14?.let{" · ADX "+String.format(Locale.US,"%.1f",it)}?:"")}?: " · Underlying technical context unavailable")+
     (context?.patternName?.let{" · Pattern: "+it+" "+(context.patternDirection?: "")+" "+(context.patternStatus?: "")}?: " · No fresh chart-pattern signal available")
    val risk="Score ranks evidence, not probability. SELL legs use bid and BUY legs use ask where available; missing quotes fall back to LTP. Slippage, taxes and exchange margin are not modelled."

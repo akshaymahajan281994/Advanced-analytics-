@@ -4170,39 +4170,58 @@ private fun homeStockSearch(){
     content.addView(metricRow,LinearLayout.LayoutParams(-1,-2).apply{bottomMargin=dp(7)})
     card("OPEN INTEREST LEVELS","Highest Call OI · "+money(maxCallStrike)+" ("+fnoCompact(maxCallOi)+")\nHighest Put OI · "+money(maxPutStrike)+" ("+fnoCompact(maxPutOi)+")")
     val insightReport=OptionChainAnalysisEngine.analyse(chain,fnoPreviousChainRows,spot,fnoSelectedExpiry)
-    heading("OPTIONS INTELLIGENCE","Live signal summary · detailed analytics inside information")
+    heading("OPTIONS INTELLIGENCE","Quick read first · full calculations available on demand")
     val insightSummary=LinearLayout(this).apply{
      orientation=1;setPadding(dp(12),dp(10),dp(12),dp(10));background=glassPanel(panel(),15)
     }
-    insightSummary.addView(txt("MARKET VIEW · "+insightReport.bias,13f,ink(),true))
-    insightSummary.addView(txt(insightReport.marketView,10f,muted()).apply{setPadding(0,dp(4),0,dp(7))})
-    insightSummary.addView(txt(insightReport.expectedRange,10f,accent,true))
-    insightSummary.addView(btn("ⓘ  Full options intelligence",false){
-     themedDialog().setTitle(stock.symbol+" · Options Intelligence")
-      .setMessage("OI BUILD-UP & UNWINDING\n"+insightReport.positioning+
+    insightSummary.addView(txt("OPTION POSITIONING · "+insightReport.bias,13f,ink(),true))
+    insightSummary.addView(txt("PCR "+String.format(Locale.US,"%.2f",pcr)+" · Call OI "+fnoCompact(totalCallOi)+" · Put OI "+fnoCompact(totalPutOi),10f,muted()).apply{setPadding(0,dp(4),0,dp(4))})
+    insightSummary.addView(txt(insightReport.expectedRange.lineSequence().firstOrNull().orEmpty(),9f,accent,true))
+    insightSummary.addView(btn("View detailed OI, levels & scenarios",false){
+     themedDialog().setTitle(stock.symbol+" · Options positioning")
+      .setMessage("QUICK INTERPRETATION\n"+insightReport.marketView+
+       "\n\nOI BUILD-UP & UNWINDING\n"+insightReport.positioning+
        "\n\nSUPPORT & RESISTANCE\n"+insightReport.levels+
        "\n\nSCENARIO ANALYSIS\n"+insightReport.scenarios+
-       "\n\nREADING THE SIGNAL\n"+insightReport.caveats)
+       "\n\nLIMITATIONS\n"+insightReport.caveats)
       .setPositiveButton("Close",null).show()
     },LinearLayout.LayoutParams(-1,-2).apply{topMargin=dp(6)})
     content.addView(insightSummary,LinearLayout.LayoutParams(-1,-2).apply{bottomMargin=dp(8)})
     val underlyingContext=fnoUnderlyingContext.takeIf{fnoUnderlyingContextFor==stock.symbol}
-    val underlyingText=when{
-     fnoUnderlyingContextLoading->"Loading completed daily candles, EMA trend, momentum and chart patterns…"
-     underlyingContext!=null->underlyingContext.trendLabel+" · RSI "+(underlyingContext.rsi14?.let{String.format(Locale.US,"%.1f",it)}?:"—")+" · ADX "+(underlyingContext.adx14?.let{String.format(Locale.US,"%.1f",it)}?:"—")+" · "+(underlyingContext.patternName?.let{it+" · "+(underlyingContext.patternDirection?: "Neutral")+" · "+(underlyingContext.patternStatus?: "Detected")}?:"No current chart pattern")
-     fnoUnderlyingContextError.isNotBlank()->"Underlying context unavailable: "+fnoUnderlyingContextError
+    val underlyingCard=LinearLayout(this).apply{
+     orientation=1;setPadding(dp(12),dp(10),dp(12),dp(10));background=glassPanel(panel(),14)
+    }
+    underlyingCard.addView(txt("UNDERLYING TREND · DAILY",11f,ink(),true))
+    val trendSummary=when{
+     fnoUnderlyingContextLoading->"Loading completed daily candles…"
+     underlyingContext!=null->underlyingContext.trendLabel
+     fnoUnderlyingContextError.isNotBlank()->"Analysis unavailable: "+fnoUnderlyingContextError
      else->"Underlying technical context is not available yet."
     }
-    card("UNDERLYING TREND & CHART PATTERN",underlyingText)
+    underlyingCard.addView(txt(trendSummary,10f,muted()).apply{setPadding(0,dp(4),0,dp(5))})
+    if(underlyingContext!=null){
+     underlyingCard.addView(txt("Momentum · RSI "+(underlyingContext.rsi14?.let{String.format(Locale.US,"%.1f",it)}?:"—")+" · ADX "+(underlyingContext.adx14?.let{String.format(Locale.US,"%.1f",it)}?:"—"),9f,muted()))
+     underlyingCard.addView(txt("Chart pattern · "+(underlyingContext.patternName?: "None detected")+" · "+(underlyingContext.patternDirection?: "No directional bias")+" · "+(underlyingContext.patternStatus?: "—")+" · "+underlyingContext.patternTimeframe,9f,accent,true).apply{setPadding(0,dp(4),0,0)})
+     underlyingCard.addView(btn("Why this pattern label?",false){
+      themedDialog().setTitle("Daily chart-pattern interpretation")
+       .setMessage("Pattern: "+(underlyingContext.patternName?: "None")+
+        "\nDirection: "+(underlyingContext.patternDirection?: "Neutral")+
+        "\nStatus: "+(underlyingContext.patternStatus?: "Unavailable")+
+        "\nTimeframe: "+underlyingContext.patternTimeframe+
+        "\n\nA neutral pattern (for example, a rectangle without a confirmed directional break) is not counted as a bullish or bearish vote. The underlying EMA trend is assessed separately.")
+       .setPositiveButton("Close",null).show()
+     })
+    }
+    content.addView(underlyingCard,LinearLayout.LayoutParams(-1,-2).apply{bottomMargin=dp(8)})
     if(fnoUnderlyingContextError.isNotBlank())content.addView(btn("Retry underlying analysis",false){fnoUnderlyingContextFor="";fnoUnderlyingContextError="";loadFnoUnderlyingContext(stock)})
     val recommendations=OptionsIntelligenceEngine.recommend(chain,spot,stock.lotSize,underlyingContext)
-    heading("SYSTEM-GENERATED STRATEGIES","Ranked using option flow, PCR, underlying trend, momentum, chart patterns and liquidity")
+    heading("SYSTEM-GENERATED STRATEGIES","Strategy bias reflects alignment; underlying trend and option flow are shown separately")
     if(recommendations.isEmpty())card("NO VALID SETUP","The current chain does not have enough reliable premiums to construct a defined-risk strategy.")
     recommendations.forEach{rec->
      val panel=LinearLayout(this).apply{orientation=1;setPadding(dp(12),dp(10),dp(12),dp(10));background=glassPanel(panel(),13)}
      panel.addView(txt(rec.name+" · "+rec.bias,12f,ink(),true))
-     panel.addView(txt(rec.rationale,10f,muted()))
-     panel.addView(txt("SETUP SCORE · "+rec.score+"/100 · DATA COVERAGE "+rec.coveragePct+"%",10f,accent,true))
+     panel.addView(txt(if(rec.bias.contains("conflicting",true))"Signals disagree · wait for confirmation." else rec.rationale,10f,muted()))
+     panel.addView(txt("Evidence score "+rec.score+"/100 · data coverage "+rec.coveragePct+"%",9f,accent,true))
      panel.addView(txt("Liquidity · "+rec.liquidityNote,9f,muted()))
      panel.addView(txt(rec.payoffNote,9f,muted()))
      panel.addView(txt("Risk profile · "+rec.riskNote,9f,muted()))
