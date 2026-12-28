@@ -4242,19 +4242,41 @@ private fun homeStockSearch(){
      underlyingCard.addView(txt("Chart pattern · "+(underlyingContext.patternName?: "None detected")+" · "+(underlyingContext.patternDirection?: "No directional bias")+" · "+(underlyingContext.patternStatus?: "—")+" · "+underlyingContext.patternTimeframe,9f,accent,true).apply{setPadding(0,dp(4),0,0)})
      underlyingCard.addView(btn("Why this pattern label?",false){
       themedDialog().setTitle("Daily chart-pattern interpretation")
-       .setMessage("Pattern: "+(underlyingContext.patternName?: "None")+
-        "\nDirection: "+(underlyingContext.patternDirection?: "Neutral")+
-        "\nStatus: "+(underlyingContext.patternStatus?: "Unavailable")+
-        "\nTimeframe: "+underlyingContext.patternTimeframe+
-        "\n\nA neutral pattern (for example, a rectangle without a confirmed directional break) is not counted as a bullish or bearish vote. The underlying EMA trend is assessed separately.")
-       .setPositiveButton("Close",null).show()
+       .setMessage(buildString{
+        val direction=underlyingContext.patternDirection?: "Neutral"
+        val status=underlyingContext.patternStatus?: "Unavailable"
+        append("Pattern: ").append(underlyingContext.patternName?: "None")
+        append("\nDirection: ").append(direction)
+        append("\nStatus: ").append(status)
+        append("\nTimeframe: ").append(underlyingContext.patternTimeframe)
+        append("\n\nThe timeframe scores measure EMA/price trend alignment. Pattern direction is a separate price-structure test.")
+        if(direction.equals("Bearish",true)&&status.contains("detected",true)){
+         append("\n\nINTERPRETATION · Bullish EMA trend, but a bearish reversal structure is detected. This is not a confirmed breakdown. Confirmation requires a completed Daily candle to close below the pattern neckline.")
+         append("\n\nTRADE DECISION · Trend and pattern conflict. The system should withhold a high-conviction bullish recommendation until price resolves this conflict.")
+        }else{
+         append("\n\nA detected pattern is a structural observation. It becomes a confirmed breakout/breakdown only after the selected timeframe candle closes beyond its trigger.")
+        }
+       })       .setPositiveButton("Close",null).show()
      })
     }
     content.addView(underlyingCard,LinearLayout.LayoutParams(-1,-2).apply{bottomMargin=dp(8)})
     if(fnoUnderlyingContextError.isNotBlank())content.addView(btn("Retry underlying analysis",false){fnoUnderlyingContextFor="";fnoUnderlyingContextError="";loadFnoUnderlyingContext(stock)})
     val recommendations=OptionsIntelligenceEngine.recommend(chain,spot,stock.lotSize,underlyingContext)
     heading("SYSTEM-GENERATED STRATEGIES","Strategy bias reflects alignment; underlying trend and option flow are shown separately")
-    if(recommendations.isEmpty())card("NO VALID SETUP","The current chain does not have enough reliable premiums to construct a defined-risk strategy.")
+    if(recommendations.isEmpty()){
+     val patternBearish=underlyingContext?.patternDirection.equals("Bearish",true)
+     val patternDetected=underlyingContext?.patternStatus?.contains("detected",true)==true
+     val trendBullish=(underlyingContext?.trendScore?:50)>=60
+     val message=when{
+      trendBullish&&patternBearish&&patternDetected->
+       "Bullish EMA alignment and bullish OI positioning are supportive, but the Daily chart has a bearish pattern warning. It is detected, not confirmed. The engine is withholding a directional bullish trade until price resolves this conflict. No alternative structure passed current premium, liquidity and payoff checks."
+      trendBullish&&patternBearish->
+       "Underlying trend and bearish chart structure disagree. The system is withholding a directional trade. Current option quotes also failed strategy construction or payoff checks."
+      else->
+       "No strategy passed current quote, strike-availability and expiry-payoff checks. This is not a bullish trade signal; review premiums and refresh the option chain."
+     }
+     card("NO TRADE · SETUP FILTERED",message)
+    }
     recommendations.forEach{rec->
      val panel=LinearLayout(this).apply{orientation=1;setPadding(dp(12),dp(10),dp(12),dp(10));background=glassPanel(panel(),13)}
      panel.addView(txt(rec.name+" · "+rec.bias,12f,ink(),true))
