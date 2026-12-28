@@ -6,6 +6,9 @@ import org.json.JSONArray
 import org.json.JSONObject
 import java.net.URLEncoder
 import java.util.concurrent.TimeUnit
+import java.time.LocalDate
+import java.time.DayOfWeek
+import java.time.temporal.TemporalAdjusters
 
 class ExpiredOptionsApiException(val httpStatus:Int,val apiMessage:String):IllegalStateException(apiMessage)
 
@@ -37,6 +40,28 @@ object ExpiredOptionsRepository{
    if(key.isBlank()||type !in listOf("CE","PE"))null else ExpiredOptionContract(key,row.optString("trading_symbol"),row.optDouble("strike_price"),type,row.optInt("lot_size"))
   }
  }
+ /**
+  * Automatically locate the most recent completed weekly expiry with available
+  * expired contracts. NSE weekly expiry is Tuesday; Monday is also checked to
+  * handle exchange-holiday shifts. The search is bounded to avoid API bursts.
+  */
+ fun findLatestAvailableExpiry(token:String,underlyingKey:String,referenceDate:LocalDate):Pair<String,List<ExpiredOptionContract>>{
+  var tuesday=referenceDate.with(TemporalAdjusters.previous(DayOfWeek.TUESDAY))
+  var lastError:Exception?=null
+  repeat(8){
+   val candidates=listOf(tuesday,tuesday.minusDays(1))
+   for(date in candidates){
+    try{
+     val contracts=fetchExpiredContracts(token,underlyingKey,date.toString())
+     if(contracts.isNotEmpty())return date.toString() to contracts
+    }catch(e:Exception){lastError=e}
+   }
+   tuesday=tuesday.minusWeeks(1)
+  }
+  throw IllegalStateException("No completed weekly expiry with expired contracts was found in the last eight weeks."+
+   (lastError?.let{" Last API response: "+it.message}?: ""))
+ }
+
  fun fetchExpiredCandles(token:String,key:String,interval:String,to:String,from:String):List<OptionCandle>{
   require(interval in listOf("1minute","3minute","5minute","15minute","30minute","day"))
   val url="https://api.upstox.com/v2/expired-instruments/historical-candle/"+URLEncoder.encode(key,"UTF-8")+"/"+interval+"/"+to+"/"+from
