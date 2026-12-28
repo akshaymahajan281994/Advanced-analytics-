@@ -4500,6 +4500,29 @@ private fun homeStockSearch(){
         val referenceOi=historicalOiSnapshots.minByOrNull{kotlin.math.abs(java.time.temporal.ChronoUnit.DAYS.between(LocalDate.parse(it.date),expiryDate.minusDays(30)).toDouble())}
         val historicalSpot=referenceOi?.spotClose?.takeIf{it>0}?:historicalReference.close
         val referenceDate=referenceOi?.date?:historicalReference.timestamp.take(10)
+        // Build a real expired-contract universe around the historical reference spot.
+        val replayStrikes=contracts.map{it.strike}.filter{it>0}.distinct().sortedBy{kotlin.math.abs(it-historicalSpot)}.take(5).sorted()
+        val replayReports=mutableListOf<String>()
+        for((interval,label) in listOf("30minute" to "INTRADAY","day" to "POSITIONAL")){
+         val underlyingReplay=if(interval=="day")underlyingBars else try{
+          ExpiredOptionsRepository.fetchUnderlyingCandles(token,stock.underlyingKey,interval,expiry,fromDate)
+         }catch(e:Exception){emptyList()}
+         val series=mutableListOf<HistoricalOptionsReplayEngine.ContractSeries>()
+         replayStrikes.forEach{strike->
+          listOf("CE","PE").forEach{right->
+           val contract=contracts.firstOrNull{it.type==right&&kotlin.math.abs(it.strike-strike)<0.01}?:return@forEach
+           try{
+            val bars=ExpiredOptionsRepository.fetchExpiredCandles(token,contract.instrumentKey,interval,expiry,fromDate)
+            if(bars.isNotEmpty())series.add(HistoricalOptionsReplayEngine.ContractSeries(contract.instrumentKey,right,contract.strike,contract.lotSize,bars))
+           }catch(e:Exception){/* Missing contract history is reflected in replay coverage. */}
+           try{Thread.sleep(120)}catch(_:InterruptedException){Thread.currentThread().interrupt()}
+          }
+         }
+         if(underlyingReplay.size>=60&&series.size>=2){
+          val replay=HistoricalOptionsReplayEngine.replay(expiry,label,underlyingReplay,series,1)
+          replayReports.add(HistoricalOptionsReplayEngine.format(replay))
+         }else replayReports.add("EVENT-DRIVEN REPLAY · "+label+" · Insufficient synchronized history. Underlying candles "+underlyingReplay.size+" · contracts "+series.size+".")
+        }
         val call=contracts.filter{it.type=="CE"&&it.strike>0}.minByOrNull{kotlin.math.abs(it.strike-historicalSpot)}
         val put=contracts.filter{it.type=="PE"&&it.strike>0}.minByOrNull{kotlin.math.abs(it.strike-historicalSpot)}
         val contractReports=mutableListOf<String>()
@@ -4538,7 +4561,8 @@ private fun homeStockSearch(){
          }
         oiReports.add("EXPIRY "+expiry+"\n"+oiReport)
         expiryReports.add("EXPIRY · "+expiry+"\nContracts · "+contracts.size+" · Historical reference · "+referenceDate+
-         " · Spot ₹"+money(historicalSpot)+"\n"+(if(contractReports.isEmpty())"No CE/PE contracts available." else contractReports.joinToString("\n\n")))
+         " · Spot ₹"+money(historicalSpot)+"\n"+replayReports.joinToString("\n\n")+"\n\n"+
+         (if(contractReports.isEmpty())"No CE/PE contracts available." else contractReports.joinToString("\n\n")))
        }
        val validationReport=validationSamples.entries.joinToString("\n\n"){(label,samples)->
         label+"\n"+HistoricalStrategyValidator.analyseAcrossExpiries(samples)
@@ -4549,7 +4573,7 @@ private fun homeStockSearch(){
         "\n\n"+(if(validationReport.isBlank())"No validation samples were available." else validationReport)+
         "\n\nEXPIRY-WISE CONTRACT REVIEW\n"+expiryReports.joinToString("\n\n────────────────────\n\n")+
         "\n\nHISTORICAL OI SNAPSHOTS\n"+oiReports.joinToString("\n\n")+
-        "\n\nMETHOD NOTE\nFor each expiry, nearest available CE and PE strikes are selected using historical underlying spot around 30 days before expiry, never today's spot. Intraday (30-minute) and positional (daily) results are validated separately. Each expiry has its own chronological 70/30 train/test split; target/stop is selected only on the earlier segment and tested on the later segment. Pooled metrics combine later holdout trades. This validates a single-contract EMA20/50 long-premium rule, not every multi-leg recommendation. Actual expired-contract OHLC only; no synthetic premiums. Daily IV/Greeks are model-reconstructed from actual daily option and underlying closes using Black–Scholes (6.5% risk-free rate, 0% dividend yield), not exchange-published historical snapshots."
+        "\n\nMETHOD NOTE\nFor each expiry, nearest available CE and PE strikes are selected using historical underlying spot around 30 days before expiry, never today's spot. Intraday (30-minute) and positional (daily) results are validated separately. Each expiry has its own chronological 70/30 train/test split; target/stop is selected only on the earlier segment and tested on the later segment. Pooled metrics combine later holdout trades. The event-driven replay evaluates multi-leg structures from synchronized actual expired-contract OHLC around historical EMA20/50 cross events. It is a rules-based structure replay, not a reconstruction of historical live option-chain recommendations because complete intraday OI/IV snapshots are unavailable. The separate EMA validation remains a benchmark. Actual expired-contract OHLC only; no synthetic premiums. Daily IV/Greeks are model-reconstructed from actual daily option and underlying closes using Black–Scholes (6.5% risk-free rate, 0% dividend yield), not exchange-published historical snapshots."
        runOnUiThread{progress.dismiss();if(!isFinishing)themedDialog().setTitle(stock.symbol+" · 12-Expiry Review").setMessage(report).setPositiveButton("Close",null).show()}
       }catch(e:Exception){
        val message=when(e){
