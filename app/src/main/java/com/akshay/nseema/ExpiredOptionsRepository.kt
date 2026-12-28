@@ -68,6 +68,28 @@ object ExpiredOptionsRepository{
    (lastError?.let{" Last API response: "+it.message}?: ""))
  }
 
+ data class HistoricalOiStrike(val strike:Double,val callOi:Double,val putOi:Double)
+ data class HistoricalOiSnapshot(val date:String,val expiry:String,val spotClose:Double,val totalCalls:Double,val totalPuts:Double,val strikes:List<HistoricalOiStrike>)
+
+ /**
+  * Upstox exposes date-specific, strike-wise historical OI separately from
+  * expired option candles. This endpoint does not provide historical Greeks.
+  */
+ fun fetchHistoricalOi(token:String,underlyingKey:String,expiry:String,date:String):HistoricalOiSnapshot{
+  val url="https://api.upstox.com/v2/market/oi?instrument_key="+URLEncoder.encode(underlyingKey,"UTF-8")+
+   "&expiry="+URLEncoder.encode(expiry,"UTF-8")+"&date="+URLEncoder.encode(date,"UTF-8")
+  val data=get(url= url,token=token).optJSONObject("data")?:throw IllegalStateException("Historical OI response is empty.")
+  val rows=data.optJSONArray("call_put_oi_data_list")?:JSONArray()
+  val strikes=(0 until rows.length()).mapNotNull{i->
+   val row=rows.optJSONObject(i)?:return@mapNotNull null
+   val strike=row.optDouble("strike_price",0.0)
+   if(strike<=0)null else HistoricalOiStrike(strike,row.optDouble("call_oi",0.0),row.optDouble("put_oi",0.0))
+  }
+  if(strikes.isEmpty())throw IllegalStateException("No historical strike-wise OI was returned for "+date)
+  return HistoricalOiSnapshot(date,expiry,data.optDouble("spot_closing_price",0.0),
+   data.optDouble("total_calls",0.0),data.optDouble("total_puts",0.0),strikes)
+ }
+
  /**
   * Historical underlying candles are used to select the ATM strike as it was
   * at the start of the historical sample, never using today's spot.
