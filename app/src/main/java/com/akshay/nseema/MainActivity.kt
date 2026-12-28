@@ -4637,7 +4637,12 @@ private fun homeStockSearch(){
         val expiryDate=LocalDate.parse(expiry)
         val fromDate=expiryDate.minusDays(90).toString()
         val underlyingBars=try{ExpiredOptionsRepository.fetchUnderlyingCandles(token,stock.underlyingKey,"day",expiry,fromDate)}catch(e:Exception){emptyList()}
-        val historicalReference=underlyingBars.lastOrNull{it.close>0}
+        // Strike selection must use information available near the research entry window,
+        // never the final pre-expiry spot (which would leak future price into earlier replay).
+        val strikeReferenceDate=expiryDate.minusDays(30)
+        val historicalReference=underlyingBars.filter{it.close>0}.minByOrNull{bar->
+         kotlin.math.abs(java.time.temporal.ChronoUnit.DAYS.between(LocalDate.parse(bar.timestamp.take(10)),strikeReferenceDate))
+        }
         if(historicalReference==null){
          expiryReports.add("EXPIRY · "+expiry+"\nSkipped · historical underlying candles unavailable; no strike was selected using today's spot.")
          return@forEachIndexed
