@@ -4169,13 +4169,22 @@ private fun homeStockSearch(){
     content.addView(metricRow,LinearLayout.LayoutParams(-1,-2).apply{bottomMargin=dp(7)})
     card("OPEN INTEREST LEVELS","Highest Call OI · "+money(maxCallStrike)+" ("+fnoCompact(maxCallOi)+")\nHighest Put OI · "+money(maxPutStrike)+" ("+fnoCompact(maxPutOi)+")")
     val insightReport=OptionChainAnalysisEngine.analyse(chain,fnoPreviousChainRows,spot,fnoSelectedExpiry)
-    heading("OPTIONS INTELLIGENCE","Positioning, unwinding, expected range and market scenarios")
-    card("MARKET VIEW · "+insightReport.bias,insightReport.marketView)
-    card("OI BUILD-UP & UNWINDING",insightReport.positioning)
-    card("SUPPORT & RESISTANCE",insightReport.levels)
-    card("EXPECTED EXPIRY RANGE",insightReport.expectedRange)
-    card("SCENARIO ANALYSIS",insightReport.scenarios)
-    card("READING THE SIGNAL",insightReport.caveats)
+    heading("OPTIONS INTELLIGENCE","Live signal summary · detailed analytics inside information")
+    val insightSummary=LinearLayout(this).apply{
+     orientation=1;setPadding(dp(12),dp(10),dp(12),dp(10));background=glassPanel(panel(),15)
+    }
+    insightSummary.addView(txt("MARKET VIEW · "+insightReport.bias,13f,ink(),true))
+    insightSummary.addView(txt(insightReport.marketView,10f,muted()).apply{setPadding(0,dp(4),0,dp(7))})
+    insightSummary.addView(txt(insightReport.expectedRange,10f,accent,true))
+    insightSummary.addView(btn("ⓘ  Full options intelligence",false){
+     themedDialog().setTitle(stock.symbol+" · Options Intelligence")
+      .setMessage("OI BUILD-UP & UNWINDING\n"+insightReport.positioning+
+       "\n\nSUPPORT & RESISTANCE\n"+insightReport.levels+
+       "\n\nSCENARIO ANALYSIS\n"+insightReport.scenarios+
+       "\n\nREADING THE SIGNAL\n"+insightReport.caveats)
+      .setPositiveButton("Close",null).show()
+    },LinearLayout.LayoutParams(-1,-2).apply{topMargin=dp(6)})
+    content.addView(pulseSurface(insightSummary,16),LinearLayout.LayoutParams(-1,-2).apply{bottomMargin=dp(8)})
     val underlyingContext=fnoUnderlyingContext.takeIf{fnoUnderlyingContextFor==stock.symbol}
     val underlyingText=when{
      fnoUnderlyingContextLoading->"Loading completed daily candles, EMA trend, momentum and chart patterns…"
