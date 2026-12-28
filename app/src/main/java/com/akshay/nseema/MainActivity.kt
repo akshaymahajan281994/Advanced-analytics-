@@ -4099,10 +4099,61 @@ private fun homeStockSearch(){
    }else if(!fnoChainLoading){
     card("OPTION CHAIN","No live chain is available. Check the Upstox token, F&O subscription permissions and selected expiry, then refresh.")
    }
-   heading("NEXT","Strategy Lab and historical validation are separate upcoming phases.")
-   content.addView(btn("Strategy Lab · Phase 3",false){toast("Strategy Lab is scheduled for Phase 3.")})
-   content.addView(btn("Historical Backtest · Phase 4",false){toast("Historical option validation is scheduled for Phase 4.")})
-   content.addView(btn("Paper Trading · Phase 5",false){toast("Paper trading is scheduled for Phase 5.")})
+   heading("OPTIONS INTELLIGENCE","Defined-risk strategy analysis · Historical expired-option validation")
+   content.addView(btn("Strategy Lab  ›",true){openOptionsStrategyLab(stock,chain,spot)})
+   content.addView(btn("Historical Options Backtest  ›",false){openOptionsHistoricalBacktest(stock,spot)})
+   card("DATA ACCESS","Expired option contracts and candles require Upstox Plus API access. No synthetic option prices are used. Paper analysis only · no orders placed.")
+  }
+
+
+  private fun openOptionsStrategyLab(stock:FnoEquity, chain:org.json.JSONArray, spot:Double){
+   if(chain.length()==0||spot<=0.0){toast("Load a live option chain before opening Strategy Lab.");return}
+   val names=listOf("Long Call","Long Put","Bull Call Spread","Bear Put Spread","Long Straddle","Long Strangle","Iron Condor")
+   val spinner=Spinner(this,Spinner.MODE_DROPDOWN).apply{stylePaletteSpinner(this);adapter=compactSpinnerAdapter(names)}
+   val lots=EditText(this).apply{hint="Lots";inputType=InputType.TYPE_CLASS_NUMBER;setText("1");setSingleLine(true);setTextColor(ink())}
+   val box=LinearLayout(this).apply{orientation=1;setPadding(dp(14),dp(8),dp(14),dp(4));addView(txt("STRATEGY",9f,muted(),true));addView(spinner);addView(txt("LOTS",9f,muted(),true));addView(lots);addView(txt("Uses live option-chain LTP and the stock's exchange lot size.",10f,muted()))}
+   val dialog=themedDialog().setTitle(stock.symbol+" · Strategy Lab").setView(box).setPositiveButton("Analyse",null).setNegativeButton("Close",null).create()
+   dialog.setOnShowListener{dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener{
+    val count=(lots.text.toString().toIntOrNull()?:1).coerceIn(1,100)
+    val strategy=OptionsIntelligenceEngine.buildStrategy(names[spinner.selectedItemPosition],chain,spot,stock.lotSize,count)
+    if(strategy==null){toast("Missing premiums or insufficient strikes for this strategy.");return@setOnClickListener}
+    themedDialog().setTitle(names[spinner.selectedItemPosition]+" · "+stock.symbol).setMessage(OptionsIntelligenceEngine.describe(strategy,spot)).setPositiveButton("OK",null).show()
+   }}
+   dialog.show()
+  }
+
+  private fun openOptionsHistoricalBacktest(stock:FnoEquity,spot:Double){
+   val expiry=EditText(this).apply{hint="Past expiry YYYY-MM-DD";setSingleLine(true);setText(LocalDate.now(java.time.ZoneId.of("Asia/Kolkata")).minusWeeks(1).toString());setTextColor(ink())}
+   val horizon=Spinner(this,Spinner.MODE_DROPDOWN).apply{stylePaletteSpinner(this);adapter=compactSpinnerAdapter(listOf("30minute · Intraday","day · Positional"))}
+   val side=Spinner(this,Spinner.MODE_DROPDOWN).apply{stylePaletteSpinner(this);adapter=compactSpinnerAdapter(listOf("CE · Long Call","PE · Long Put"))}
+   val box=LinearLayout(this).apply{orientation=1;setPadding(dp(14),dp(8),dp(14),dp(4));addView(txt("PAST EXPIRY DATE",9f,muted(),true));addView(expiry);addView(txt("HORIZON",9f,muted(),true));addView(horizon);addView(txt("OPTION SIDE",9f,muted(),true));addView(side);addView(txt("Actual expired-contract OHLC is used. Upstox Plus permission is required.",10f,muted()))}
+   val dialog=themedDialog().setTitle(stock.symbol+" · Historical Backtest").setView(box).setPositiveButton("Run",null).setNegativeButton("Cancel",null).create()
+   dialog.setOnShowListener{dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener{
+    val date=expiry.text.toString().trim()
+    val parsed=runCatching{LocalDate.parse(date)}.getOrNull()
+    if(parsed==null||!parsed.isBefore(LocalDate.now(java.time.ZoneId.of("Asia/Kolkata")))){toast("Enter a valid past expiry date (YYYY-MM-DD).");return@setOnClickListener}
+    dialog.dismiss()
+    val token=TokenVault.read(this)
+    if(token.isNullOrBlank()){toast("Connect Upstox before backtesting.");return@setOnClickListener}
+    toast("Loading expired option contracts…")
+    thread(name="Options-Historical-Backtest"){
+     try{
+      val contracts=ExpiredOptionsRepository.fetchExpiredContracts(token,stock.underlyingKey,date)
+      val type=if(side.selectedItemPosition==0)"CE" else "PE"
+      val chosen=contracts.filter{it.type==type&&it.strike>0}.minByOrNull{kotlin.math.abs(it.strike-spot)}
+       ?:throw IllegalStateException("No "+type+" expired contracts found for "+date)
+      val interval=if(horizon.selectedItemPosition==0)"30minute" else "day"
+      val from=if(interval=="30minute")parsed.minusMonths(1) else parsed.minusYears(1)
+      val bars=ExpiredOptionsRepository.fetchExpiredCandles(token,chosen.instrumentKey,interval,date,from.toString())
+      val report=OptionsIntelligenceEngine.backtest(bars,interval,chosen.tradingSymbol,date)
+      runOnUiThread{themedDialog().setTitle("Validation · "+chosen.tradingSymbol).setMessage(report).setPositiveButton("OK",null).show()}
+     }catch(e:Exception){
+      val message=e.message?:e.javaClass.simpleName
+      runOnUiThread{themedDialog().setTitle("Historical data unavailable").setMessage(message+"\n\nExpired-contract history is an Upstox Plus feature. No underlying-price proxy or estimated option premiums are substituted.").setPositiveButton("OK",null).show()}
+     }
+    }
+   }}
+   dialog.show()
   }
 
      private val stockInsightsTimeframes=listOf("30 Min","1 Hour","2 Hour","4 Hour","Daily","Weekly","Monthly")
