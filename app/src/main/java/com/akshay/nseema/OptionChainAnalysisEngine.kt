@@ -88,11 +88,11 @@ object OptionChainAnalysisEngine {
         }.sortedBy{it.strike}
         val totalCall=strikes.sumOf{it.call.oi};val totalPut=strikes.sumOf{it.put.oi}
         val pcr=if(totalCall>0)totalPut/totalCall else 0.0
+        val atm=strikes.minByOrNull{abs(it.strike-spot)}
         val callWall=strikes.filter{it.strike>=spot}.maxByOrNull{it.call.oi}
         val putWall=strikes.filter{it.strike<=spot}.maxByOrNull{it.put.oi}
         val nextCallWall=strikes.filter{it.strike>=(atm?.strike?:spot)&&it.call.oi>0}.sortedByDescending{it.call.oi}.getOrNull(1)
         val nextPutWall=strikes.filter{it.strike<=(atm?.strike?:spot)&&it.put.oi>0}.sortedByDescending{it.put.oi}.getOrNull(1)
-        val atm=strikes.minByOrNull{abs(it.strike-spot)}
         val atmStraddle=(atm?.call?.ltp?:0.0)+(atm?.put?.ltp?:0.0)
         val dte=runCatching{max(0L,ChronoUnit.DAYS.between(LocalDate.now(),LocalDate.parse(expiry)))}.getOrDefault(0L)
         val atmIv=atm?.let{listOf(it.call.iv,it.put.iv).filter{v->v>0}.average()}?:0.0
