@@ -4481,7 +4481,11 @@ private fun homeStockSearch(){
    val stock=researchStock?:run{render("F&O");return}
    val chain=researchChain
    val context=fnoUnderlyingContext?.takeIf{fnoUnderlyingContextFor==stock.symbol}
-   val opportunities=OptionsIntelligenceEngine.recommend(chain,researchSpot,stock.lotSize,context)
+   val researchStore=HistoricalResearchStore(this)
+   val storedEvidence=runCatching{researchStore.bestEvidence(stock.symbol)}.getOrDefault(emptyList())
+   val validatedNames=storedEvidence.filter{it.expiries>=4&&it.trades>=20&&it.expectancy>0.0&&it.profitFactor>1.0&&it.verdict.startsWith("POSITIVE")}.map{it.strategy}.toSet()
+   val liveCandidates=OptionsIntelligenceEngine.recommend(chain,researchSpot,stock.lotSize,context)
+   val opportunities=liveCandidates.filter{it.name in validatedNames}
    heading(stock.symbol+" · Options Research Lab","Automated market scan · Evidence-ranked opportunities")
    content.addView(btn("‹ Back to "+stock.symbol,true){render("F&O Stock")})
    val tabs=LinearLayout(this).apply{orientation=0;gravity=Gravity.CENTER}
@@ -4492,9 +4496,11 @@ private fun homeStockSearch(){
    content.addView(tabs)
    when(researchTab){
     0->{
-     card("LIVE MARKET SCAN",stock.symbol+" · Spot ₹"+money(researchSpot)+" · "+opportunities.size+" strategy candidates")
+     card("HISTORICAL + LIVE STRATEGY SCAN",stock.symbol+" · Spot ₹"+money(researchSpot)+" · "+opportunities.size+" historically validated candidates · "+storedEvidence.size+" stored strategy records")
      if(opportunities.isEmpty()){
-      card("NO TRADE","The current chain or underlying context does not provide enough aligned evidence, usable premiums or viable payoff structures. Refresh data and reassess; no trade is better than forcing one.")
+      card("NO HISTORICALLY VALIDATED TRADE",
+       if(storedEvidence.isEmpty())"Historical research has not been run for this underlying yet. Run the 12-expiry research first; the live engine will not force an Iron Condor or another default strategy."
+       else "No strategy currently passes the minimum out-of-sample evidence gate (at least 4 expiries, 20 holdout trades, positive expectancy and profit factor above 1). Wait or collect more data.")
      }else{
       opportunities.forEachIndexed{index,op->
        val legs=op.strategy.legs.joinToString("  ·  "){it.action+" "+it.right+" "+String.format(Locale.US,"%.0f",it.strike)}
@@ -4504,16 +4510,16 @@ private fun homeStockSearch(){
         "\n"+legs+
         "\n"+op.payoffNote+
         "\n"+op.liquidityNote+
-        "\n"+(op.strategy.legs.map{it.right}.distinct().singleOrNull()?.let{side->
-         listOf("INTRADAY","POSITIONAL").mapNotNull{tf->researchEvidence[side+" · "+tf]?.let{e->tf+" ATM benchmark · "+e.trades+" holdout trades · target-first "+String.format(Locale.US,"%.1f",e.targetPct)+"% · stop-first "+String.format(Locale.US,"%.1f",e.stopPct)+"% · "+e.verdict}}.joinToString("\n")
-        }?.takeIf{it.isNotBlank()}?:"Historical comparable evidence · Run 12-expiry review")+
+        "\n"+storedEvidence.filter{it.strategy==op.name}.joinToString("\n"){e->
+         e.timeframe+" · "+e.expiries+" expiries · "+e.trades+" holdout trades · win "+String.format(Locale.US,"%.1f",e.winRate)+"% · expectancy ₹"+money(e.expectancy)+" · PF "+String.format(Locale.US,"%.2f",e.profitFactor)+" · "+e.verdict
+        }+
         "\n"+(if(selected)"SELECTED" else "Tap to build trade plan")) {
          researchSelected=op;researchTab=2;render("Options Research Lab")
         }
       }
      }
      card("HOW TO READ THE RANK","The score ranks current option-flow, trend, momentum and pattern evidence. It is not a success probability. Conflicting signals are deliberately downgraded.")
-     card("HISTORICAL COMPARABLE EVIDENCE",if(researchEvidence.isEmpty())"Run the 12-expiry review to calculate out-of-sample target-first and stop-first rates for CE/PE ATM premium benchmarks." else "Side and timeframe benchmark statistics are attached to matching directional candidates. They are not forecasts or exact multi-leg replay results.")
+     card("SAVED MULTI-LEG RESEARCH",researchStore.savedExpiryCount(stock.symbol).toString()+" expiries · "+researchStore.savedCandleCount(stock.symbol)+" actual option candles stored locally. Only strategies with positive out-of-sample multi-leg evidence are eligible for live display.")
     }
     1->{
      card("HISTORICAL PERFORMANCE","Review actual expired-contract candles across up to 12 completed expiries.")
@@ -4532,10 +4538,10 @@ private fun homeStockSearch(){
        card("SELECTED OPPORTUNITY",selected.name+" · "+selected.bias+" · Evidence rank "+selected.score+"/100")
        card("AUTOMATIC TRADE STRUCTURE",OptionsIntelligenceEngine.describe(s,researchSpot))
        val sideKey=s.legs.map{it.right}.distinct().singleOrNull()
-       val evidenceLines=sideKey?.let{side->listOf("INTRADAY","POSITIONAL").mapNotNull{tf->
-        researchEvidence[side+" · "+tf]?.let{e->tf+" · "+e.trades+" holdout trades · target-first "+String.format(Locale.US,"%.1f",e.targetPct)+"% · stop-first "+String.format(Locale.US,"%.1f",e.stopPct)+"% · "+e.verdict}
-       }}?:emptyList()
-       card("HISTORICAL COMPARABLE EVIDENCE",if(evidenceLines.isEmpty())"No side-specific benchmark available. Multi-leg historical performance is not inferred from a single-leg sample." else "ATM long-premium benchmark · "+sideKey+"\n"+evidenceLines.joinToString("\n")+"\nNot an exact match for this multi-leg structure.")
+       val evidenceLines=storedEvidence.filter{it.strategy==selected.name}.map{e->
+        e.timeframe+" · "+e.expiries+" expiries · "+e.trades+" holdout trades · win "+String.format(Locale.US,"%.1f",e.winRate)+"% · expectancy ₹"+money(e.expectancy)+" · PF "+String.format(Locale.US,"%.2f",e.profitFactor)+" · "+e.verdict
+       }
+       card("OUT-OF-SAMPLE MULTI-LEG EVIDENCE",if(evidenceLines.isEmpty())"No saved multi-leg validation for this structure." else evidenceLines.joinToString("\n"))
        card("RISK & REWARD","Maximum expiry profit · "+money(maxProfit)+
         "\nMaximum expiry loss · "+money(maxLoss)+
         "\nBreakeven(s) · "+(if(be.isEmpty())"Not available" else be.joinToString(" / "){money(it)})+
