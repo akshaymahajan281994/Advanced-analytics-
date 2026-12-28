@@ -64,6 +64,7 @@ data class OptionsRecommendation(
    "Long Straddle"->listOfNotNull(leg(atm,"CE","BUY"),leg(atm,"PE","BUY")).takeIf{it.size==2}?:return null
    "Long Strangle"->listOfNotNull(leg(atm-1,"PE","BUY"),leg(atm+1,"CE","BUY")).takeIf{it.size==2}?:return null
    "Iron Condor"->listOfNotNull(leg(atm-2,"PE","BUY"),leg(atm-1,"PE","SELL"),leg(atm+1,"CE","SELL"),leg(atm+2,"CE","BUY")).takeIf{it.size==4}?:return null
+   "Iron Butterfly"->listOfNotNull(leg(atm-1,"PE","BUY"),leg(atm,"PE","SELL"),leg(atm,"CE","SELL"),leg(atm+1,"CE","BUY")).takeIf{it.size==4}?:return null
    else->return null
   }
   if(legs.map{it.strike}.distinct().size!=legs.size&&legs.size>1)return null
