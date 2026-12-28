@@ -90,6 +90,14 @@ object ExpiredOptionsRepository{
    data.optDouble("total_calls",0.0),data.optDouble("total_puts",0.0),strikes)
  }
 
+ fun fetchLatestHistoricalOi(token:String,underlyingKey:String,expiry:String,targetDate:LocalDate,maxLookbackDays:Long=3):HistoricalOiSnapshot?{
+  for(offset in 0..maxLookbackDays.toInt()){
+   val date=targetDate.minusDays(offset.toLong()).toString()
+   try{return fetchHistoricalOi(token,underlyingKey,expiry,date)}catch(_:Exception){}
+  }
+  return null
+ }
+
  /**
   * Historical underlying candles are used to select the ATM strike as it was
   * at the start of the historical sample, never using today's spot.
