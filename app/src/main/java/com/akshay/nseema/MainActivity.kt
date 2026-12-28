@@ -3912,6 +3912,81 @@ private fun homeStockSearch(){
   private var fnoChainRows:org.json.JSONArray=org.json.JSONArray()
   private var fnoPreviousChainRows:org.json.JSONArray?=null
   private var fnoChainLoadedFor=""
+  private var fnoUnderlyingContext:OptionsIntelligenceEngine.UnderlyingContext?=null
+  private var fnoUnderlyingContextFor=""
+  private var fnoUnderlyingContextLoading=false
+  private var fnoUnderlyingContextError=""
+
+  private fun loadFnoUnderlyingContext(stock:FnoEquity){
+   if(fnoUnderlyingContextFor==stock.symbol||fnoUnderlyingContextLoading)return
+   val token=TokenVault.read(this)
+   if(token.isNullOrBlank()){fnoUnderlyingContextError="Connect Upstox to load completed daily candles.";return}
+   fnoUnderlyingContextLoading=true;fnoUnderlyingContextError=""
+   thread(name="Fno-Underlying-Technical-Context"){
+    try{
+     val today=LocalDate.now(java.time.ZoneId.of("Asia/Kolkata"))
+     val from=today.minusYears(3)
+     val key=java.net.URLEncoder.encode(stock.underlyingKey,"UTF-8")
+     val url="https://api.upstox.com/v3/historical-candle/"+key+"/days/1/"+today+"/"+from
+     val rows=fetchPatternCandlesWithRetry(Request.Builder().url(url).header("Accept","application/json").header("Authorization","Bearer "+token).build())
+     val raw=(0 until rows.length()).mapNotNull{rows.optJSONArray(it)}
+     val batch=PatternScanAdapter.parseCompletedRows(raw,System.currentTimeMillis())
+     if(batch.candles.size<220)throw IllegalStateException("Only "+batch.candles.size+" completed daily candles returned; at least 220 are needed for EMA200 context.")
+     val indicatorCandles=batch.candles.map{TechnicalIndicators.Candle(it.timestamp.toString(),it.open,it.high,it.low,it.close,it.volume)}
+     val snapshot=TechnicalIndicators.snapshot(indicatorCandles)
+     val closes=indicatorCandles.map{it.close}
+     val e20=TechnicalIndicators.emaSeries(closes,20).lastOrNull()
+     val e50=TechnicalIndicators.emaSeries(closes,50).lastOrNull()
+     val e200=TechnicalIndicators.emaSeries(closes,200).lastOrNull()
+     val close=closes.last()
+     val bull=e20!=null&&e50!=null&&e200!=null&&close>e20&&e20>e50&&e50>e200
+     val bear=e20!=null&&e50!=null&&e200!=null&&close<e20&&e20<e50&&e50<e200
+     val trendScore=when{
+      bull->90
+      bear->10
+      e20!=null&&e50!=null&&close>e20&&e20>e50->75
+      e20!=null&&e50!=null&&close<e20&&e20<e50->25
+      e20!=null&&close>e20->60
+      e20!=null&&close<e20->40
+      else->50
+     }
+     val trendLabel=when{bull->"Bullish · price above EMA20/50/200";bear->"Bearish · price below EMA20/50/200";trendScore>=60->"Positive · shorter EMAs aligned";trendScore<=40->"Negative · shorter EMAs aligned";else->"Mixed EMA structure"}
+     val detections=PatternScanAdapter.detect(stock.symbol,"Daily",batch,close,includeAwayFromTrigger=true)
+     val chosen=detections.maxWithOrNull(compareBy<PatternScanAdapter.StockDetection>{
+      when(it.detection.status){
+       ChartPatternEngine.Status.BREAKOUT,ChartPatternEngine.Status.BREAKDOWN->4
+       ChartPatternEngine.Status.READY_TO_BREAK_OUT,ChartPatternEngine.Status.READY_TO_BREAK_DOWN->3
+       ChartPatternEngine.Status.DETECTED->2
+       else->0
+      }
+     }.thenBy{it.detection.qualityScore})
+     val candlestick=PatternScanAdapter.detectCandlestick(batch).lastOrNull()
+     val context=if(chosen!=null){
+      val d=chosen.detection
+      val direction=when(d.direction){ChartPatternEngine.Direction.BULLISH->"Bullish";ChartPatternEngine.Direction.BEARISH->"Bearish";else->"Neutral"}
+      OptionsIntelligenceEngine.UnderlyingContext(trendLabel,trendScore,snapshot.rsi14,snapshot.adx14,snapshot.macdHistogram,
+       d.pattern.name.lowercase(Locale.US).split('_').joinToString(" "){it.replaceFirstChar{c->c.uppercase()}},
+       direction,PatternScanAdapter.statusLabel(d.status),d.qualityScore,batch.candles.last().timestamp.toString())
+     }else if(candlestick!=null){
+      val direction=when(candlestick.direction){CandlestickPatternEngine.Direction.BULLISH->"Bullish";CandlestickPatternEngine.Direction.BEARISH->"Bearish";else->"Neutral"}
+      OptionsIntelligenceEngine.UnderlyingContext(trendLabel,trendScore,snapshot.rsi14,snapshot.adx14,snapshot.macdHistogram,
+       "Candlestick · "+candlestick.type.name.lowercase(Locale.US).split('_').joinToString(" "){it.replaceFirstChar{c->c.uppercase()}},
+       direction,if(candlestick.confirmation==CandlestickPatternEngine.Confirmation.CONFIRMED)"Confirmed reversal" else "Awaiting confirmation",
+       candlestick.confidence,batch.candles.last().timestamp.toString())
+     }else OptionsIntelligenceEngine.UnderlyingContext(trendLabel,trendScore,snapshot.rsi14,snapshot.adx14,snapshot.macdHistogram,null,null,null,null,batch.candles.last().timestamp.toString())
+     runOnUiThread{
+      fnoUnderlyingContext=context;fnoUnderlyingContextFor=stock.symbol;fnoUnderlyingContextLoading=false
+      if(page=="F&O Stock"&&fnoSelectedStock?.symbol==stock.symbol)render("F&O Stock")
+     }
+    }catch(e:Exception){
+     runOnUiThread{
+      fnoUnderlyingContextLoading=false;fnoUnderlyingContextFor=stock.symbol
+      fnoUnderlyingContextError=e.message?:e.javaClass.simpleName
+      if(page=="F&O Stock"&&fnoSelectedStock?.symbol==stock.symbol)render("F&O Stock")
+     }
+    }
+   }
+  }
 
   private fun fnoStocksPage(){
    heading("F&O Stocks","NSE equity derivatives · Options analysis & paper strategies")
@@ -4033,6 +4108,7 @@ private fun homeStockSearch(){
   private fun fnoStockDetailPage(){
    val stock=fnoSelectedStock
    if(stock==null){render("F&O");return}
+   if(fnoUnderlyingContextFor!=stock.symbol&&!fnoUnderlyingContextLoading)loadFnoUnderlyingContext(stock)
    content.addView(btn("←  F&O Stocks",false){render("F&O")})
    heading(stock.symbol,"NSE equity options · Lot size "+stock.lotSize)
    val expectedKey=stock.symbol+"|"+fnoSelectedExpiry
@@ -4100,17 +4176,29 @@ private fun homeStockSearch(){
     card("EXPECTED EXPIRY RANGE",insightReport.expectedRange)
     card("SCENARIO ANALYSIS",insightReport.scenarios)
     card("READING THE SIGNAL",insightReport.caveats)
-    val recommendations=OptionsIntelligenceEngine.recommend(chain,spot,stock.lotSize)
-    heading("SYSTEM-GENERATED STRATEGIES","Rule-based setups from live OI, premium movement, PCR and option Greeks")
+    val underlyingContext=fnoUnderlyingContext.takeIf{fnoUnderlyingContextFor==stock.symbol}
+    val underlyingText=when{
+     fnoUnderlyingContextLoading->"Loading completed daily candles, EMA trend, momentum and chart patterns…"
+     underlyingContext!=null->underlyingContext.trendLabel+" · RSI "+(underlyingContext.rsi14?.let{String.format(Locale.US,"%.1f",it)}?:"—")+" · ADX "+(underlyingContext.adx14?.let{String.format(Locale.US,"%.1f",it)}?:"—")+" · "+(underlyingContext.patternName?.let{it+" · "+(underlyingContext.patternDirection?: "Neutral")+" · "+(underlyingContext.patternStatus?: "Detected")}?:"No current chart pattern")
+     fnoUnderlyingContextError.isNotBlank()->"Underlying context unavailable: "+fnoUnderlyingContextError
+     else->"Underlying technical context is not available yet."
+    }
+    card("UNDERLYING TREND & CHART PATTERN",underlyingText)
+    if(fnoUnderlyingContextError.isNotBlank())content.addView(btn("Retry underlying analysis",false){fnoUnderlyingContextFor="";fnoUnderlyingContextError="";loadFnoUnderlyingContext(stock)})
+    val recommendations=OptionsIntelligenceEngine.recommend(chain,spot,stock.lotSize,underlyingContext)
+    heading("SYSTEM-GENERATED STRATEGIES","Ranked using option flow, PCR, underlying trend, momentum, chart patterns and liquidity")
     if(recommendations.isEmpty())card("NO VALID SETUP","The current chain does not have enough reliable premiums to construct a defined-risk strategy.")
     recommendations.forEach{rec->
      val panel=LinearLayout(this).apply{orientation=1;setPadding(dp(12),dp(10),dp(12),dp(10));background=glassPanel(panel(),13)}
      panel.addView(txt(rec.name+" · "+rec.bias,12f,ink(),true))
      panel.addView(txt(rec.rationale,10f,muted()))
+     panel.addView(txt("SETUP SCORE · "+rec.score+"/100 · DATA COVERAGE "+rec.coveragePct+"%",10f,accent,true))
+     panel.addView(txt("Liquidity · "+rec.liquidityNote,9f,muted()))
+     panel.addView(txt("Expiry payoff · "+rec.payoffNote,9f,muted()))
      panel.addView(txt("Risk profile · "+rec.riskNote,9f,muted()))
      panel.addView(btn("Review & paper trade",true){
       themedDialog().setTitle(rec.name+" · "+stock.symbol)
-       .setMessage(OptionsIntelligenceEngine.describe(rec.strategy,spot)+"\n\n"+rec.rationale+"\n\nSystem-generated scenario, not a guaranteed signal.")
+       .setMessage(OptionsIntelligenceEngine.describe(rec.strategy,spot)+"\n\n"+rec.rationale+"\n\nLiquidity · "+rec.liquidityNote+"\n"+rec.payoffNote+"\n\n"+rec.riskNote+"\n\nSystem-generated scenario, not a guaranteed signal.")
        .setPositiveButton("Add to paper trading"){_,_-> 
         val position=PaperTradingRepository.open(this,stock.symbol,fnoSelectedExpiry,rec.name,rec.strategy)
         if(position==null)toast("Insufficient virtual capital for estimated risk reserve.")
@@ -4200,7 +4288,10 @@ private fun homeStockSearch(){
     val action=actionSpinner.selectedItem.toString()
     val count=(lots.text.toString().toIntOrNull()?:1).coerceIn(1,100)
     val side=if(right=="CE")"call_options" else "put_options"
-    val premium=row.optJSONObject(side)?.optJSONObject("market_data")?.optDouble("ltp",0.0)?:0.0
+    val market=row.optJSONObject(side)?.optJSONObject("market_data")
+    val ltp=market?.optDouble("ltp",0.0)?:0.0
+    val quote=if(action=="BUY")market?.optDouble("ask_price",0.0)?:0.0 else market?.optDouble("bid_price",0.0)?:0.0
+    val premium=quote.takeIf{it>0&&it.isFinite()}?:ltp
     if(premium<=0||!premium.isFinite()){toast("Selected contract has no valid live premium.");return@setOnClickListener}
     val strategy=OptionsStrategy("Custom "+action+" "+right+" "+String.format(Locale.US,"%.0f",strike),
      listOf(OptionsLeg(right,action,strike,premium,count,stock.lotSize)),spot)
