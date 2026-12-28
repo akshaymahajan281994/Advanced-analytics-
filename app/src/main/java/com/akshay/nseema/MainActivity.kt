@@ -4204,7 +4204,7 @@ private fun homeStockSearch(){
      panel.addView(txt(rec.rationale,10f,muted()))
      panel.addView(txt("SETUP SCORE · "+rec.score+"/100 · DATA COVERAGE "+rec.coveragePct+"%",10f,accent,true))
      panel.addView(txt("Liquidity · "+rec.liquidityNote,9f,muted()))
-     panel.addView(txt("Expiry payoff · "+rec.payoffNote,9f,muted()))
+     panel.addView(txt(rec.payoffNote,9f,muted()))
      panel.addView(txt("Risk profile · "+rec.riskNote,9f,muted()))
      panel.addView(btn("Review & paper trade",true){
       themedDialog().setTitle(rec.name+" · "+stock.symbol)
