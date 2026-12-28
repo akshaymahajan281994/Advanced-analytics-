@@ -4100,6 +4100,26 @@ private fun homeStockSearch(){
     card("EXPECTED EXPIRY RANGE",insightReport.expectedRange)
     card("SCENARIO ANALYSIS",insightReport.scenarios)
     card("READING THE SIGNAL",insightReport.caveats)
+    val recommendations=OptionsIntelligenceEngine.recommend(chain,spot,stock.lotSize)
+    heading("SYSTEM-GENERATED STRATEGIES","Rule-based setups from live OI, premium movement, PCR and option Greeks")
+    if(recommendations.isEmpty())card("NO VALID SETUP","The current chain does not have enough reliable premiums to construct a defined-risk strategy.")
+    recommendations.forEach{rec->
+     val panel=LinearLayout(this).apply{orientation=1;setPadding(dp(12),dp(10),dp(12),dp(10));background=glassPanel(panel(),13)}
+     panel.addView(txt(rec.name+" · "+rec.bias,12f,ink(),true))
+     panel.addView(txt(rec.rationale,10f,muted()))
+     panel.addView(txt("Risk profile · "+rec.riskNote,9f,muted()))
+     panel.addView(btn("Review & paper trade",true){
+      themedDialog().setTitle(rec.name+" · "+stock.symbol)
+       .setMessage(OptionsIntelligenceEngine.describe(rec.strategy,spot)+"\n\n"+rec.rationale+"\n\nSystem-generated scenario, not a guaranteed signal.")
+       .setPositiveButton("Add to paper trading"){_,_-> 
+        val position=PaperTradingRepository.open(this,stock.symbol,fnoSelectedExpiry,rec.name,rec.strategy)
+        if(position==null)toast("Insufficient virtual capital for estimated risk reserve.")
+        else{toast("Paper position opened · "+position.id.take(8));render("Paper Trading")}
+       }.setNegativeButton("Cancel",null).show()
+     })
+     content.addView(panel,LinearLayout.LayoutParams(-1,-2).apply{bottomMargin=dp(7)})
+    }
+    content.addView(btn("Select my own option · strike / CE-PE / buy-sell",false){openCustomOptionTradeDialog(stock,chain,spot)})
     heading("Option Chain","Call and put quotes · "+fnoSelectedExpiry)
     val header=LinearLayout(this).apply{orientation=0;gravity=Gravity.CENTER_VERTICAL;setPadding(dp(5),dp(7),dp(5),dp(7));background=glassPanel(panel(),9)}
     header.addView(txt("CALL · LTP / OI / IV",8f,negative(),true),LinearLayout.LayoutParams(0,-2,1f))
@@ -4132,7 +4152,7 @@ private fun homeStockSearch(){
    heading("OPTIONS INTELLIGENCE","Defined-risk strategy analysis · Historical expired-option validation")
    content.addView(btn("Strategy Lab  ›",true){openOptionsStrategyLab(stock,chain,spot)})
    content.addView(btn("Historical Options Backtest  ›",false){openOptionsHistoricalBacktest(stock,spot)})
-   content.addView(btn("Paper Trade a Strategy  ›",true){openPaperTradeDialog(stock,chain,spot)})
+   content.addView(btn("Select CE / PE · Buy or Sell  ›",true){openCustomOptionTradeDialog(stock,chain,spot)})
    content.addView(btn("View Paper Trading Portfolio  ›",false){render("Paper Trading")})
    card("DATA ACCESS","Expired option contracts and candles require Upstox Plus API access. No synthetic option prices are used. Paper analysis only · no orders placed.")
   }
@@ -4157,13 +4177,65 @@ private fun homeStockSearch(){
    dialog.show()
   }
 
+  private fun openCustomOptionTradeDialog(stock:FnoEquity,chain:org.json.JSONArray,spot:Double){
+   if(chain.length()==0||spot<=0){toast("Load a live option chain first.");return}
+   val rows=(0 until chain.length()).mapNotNull{chain.optJSONObject(it)}.sortedBy{it.optDouble("strike_price")}
+   val strikes=rows.map{it.optDouble("strike_price")}
+   val strikeSpinner=Spinner(this,Spinner.MODE_DROPDOWN).apply{stylePaletteSpinner(this);adapter=compactSpinnerAdapter(strikes.map{"₹"+String.format(Locale.US,"%.2f",it)})}
+   val rightSpinner=Spinner(this,Spinner.MODE_DROPDOWN).apply{stylePaletteSpinner(this);adapter=compactSpinnerAdapter(listOf("CE · Call","PE · Put"))}
+   val actionSpinner=Spinner(this,Spinner.MODE_DROPDOWN).apply{stylePaletteSpinner(this);adapter=compactSpinnerAdapter(listOf("BUY","SELL"))}
+   val lots=EditText(this).apply{hint="Number of lots";inputType=InputType.TYPE_CLASS_NUMBER;setText("1");setTextColor(ink())}
+   val box=LinearLayout(this).apply{orientation=1;setPadding(dp(14),dp(8),dp(14),dp(4))
+    addView(txt("STRIKE",9f,muted(),true));addView(strikeSpinner)
+    addView(txt("OPTION TYPE",9f,muted(),true));addView(rightSpinner)
+    addView(txt("ACTION",9f,muted(),true));addView(actionSpinner)
+    addView(txt("LOTS",9f,muted(),true));addView(lots)
+    addView(txt("Paper execution uses the current displayed LTP. SELL risk reserve is an estimate, not exchange/broker margin. No live orders are sent.",10f,muted()))
+   }
+   val dialog=themedDialog().setTitle(stock.symbol+" · Custom option paper trade").setView(box).setPositiveButton("Review trade",null).setNegativeButton("Cancel",null).create()
+   dialog.setOnShowListener{dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener{
+    val row=rows.getOrNull(strikeSpinner.selectedItemPosition)?:return@setOnClickListener
+    val strike=row.optDouble("strike_price")
+    val right=if(rightSpinner.selectedItemPosition==0)"CE" else "PE"
+    val action=actionSpinner.selectedItem.toString()
+    val count=(lots.text.toString().toIntOrNull()?:1).coerceIn(1,100)
+    val side=if(right=="CE")"call_options" else "put_options"
+    val premium=row.optJSONObject(side)?.optJSONObject("market_data")?.optDouble("ltp",0.0)?:0.0
+    if(premium<=0||!premium.isFinite()){toast("Selected contract has no valid live premium.");return@setOnClickListener}
+    val strategy=OptionsStrategy("Custom "+action+" "+right+" "+String.format(Locale.US,"%.0f",strike),
+     listOf(OptionsLeg(right,action,strike,premium,count,stock.lotSize)),spot)
+    themedDialog().setTitle("Confirm paper trade")
+     .setMessage(OptionsIntelligenceEngine.describe(strategy,spot)+"\n\nPaper-only. SELL risk is approximated using a finite scenario range and is not broker margin.")
+     .setPositiveButton("Place paper trade"){_,_->
+      val p=PaperTradingRepository.open(this,stock.symbol,fnoSelectedExpiry,strategy.name,strategy)
+      if(p==null)toast("Insufficient virtual capital for estimated risk reserve.")
+      else{toast("Paper "+action+" "+right+" opened · "+p.id.take(8));render("Paper Trading")}
+     }.setNegativeButton("Back",null).show()
+   }}
+   dialog.show()
+  }
+
+  private fun openPaperCapitalDialog(){
+   val input=EditText(this).apply{hint="Capital in rupees e.g. 10000000";inputType=InputType.TYPE_CLASS_NUMBER;setText(PaperTradingRepository.capital(this@MainActivity).toLong().toString());setTextColor(ink())}
+   themedDialog().setTitle("Virtual trading capital")
+    .setMessage("Set the paper account size. Default is ₹1 crore. This changes only simulated buying power.")
+    .setView(input)
+    .setPositiveButton("Save"){_,_->
+     val amount=input.text.toString().toDoubleOrNull()
+     if(amount==null||amount<100000.0||amount>1000000000.0)toast("Enter an amount between ₹1 lakh and ₹100 crore.")
+     else{PaperTradingRepository.setCapital(this,amount);render("Paper Trading")}
+    }.setNegativeButton("Cancel",null).show()
+  }
+
   private fun paperTradingPage(){
    val rows=PaperTradingRepository.read(this);val open=rows.filter{it.status=="OPEN"};val closed=rows.filter{it.status=="CLOSED"}
    val reserved=open.sumOf{it.reservedCapital};val unrealised=open.sumOf{it.unrealisedPnl};val realised=closed.sumOf{it.realisedPnl}
    heading("Paper Trading","Simulated options execution · no broker orders")
-   premiumHero("Virtual portfolio","₹5,00,000 starting capital",open.size.toString(),"OPEN POSITIONS")
+   val capital=PaperTradingRepository.capital(this)
+   premiumHero("Virtual portfolio",money(capital)+" virtual capital",open.size.toString(),"OPEN POSITIONS")
+   content.addView(btn("Change virtual capital",false){openPaperCapitalDialog()})
    val metrics=LinearLayout(this).apply{orientation=0}
-   listOf(Triple("AVAILABLE",500000.0-reserved,accent),Triple("RESERVED",reserved,muted()),Triple("UNREALISED",unrealised,if(unrealised>=0)positive() else negative()),Triple("REALISED",realised,if(realised>=0)positive() else negative())).forEach{m->
+   listOf(Triple("AVAILABLE",capital-reserved,accent),Triple("RESERVED",reserved,muted()),Triple("UNREALISED",unrealised,if(unrealised>=0)positive() else negative()),Triple("REALISED",realised,if(realised>=0)positive() else negative())).forEach{m->
     val panel=LinearLayout(this).apply{orientation=1;setPadding(dp(7),dp(8),dp(5),dp(8));background=glassPanel(panel(),10)}
     panel.addView(txt(m.first,7f,muted(),true));panel.addView(txt(money(m.second),10f,m.third,true))
     metrics.addView(panel,LinearLayout.LayoutParams(0,-2,1f).apply{marginEnd=dp(4)})

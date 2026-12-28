@@ -21,8 +21,11 @@ data class PaperTradePosition(val id:String,val symbol:String,val expiry:String,
  }
 }
 object PaperTradingRepository{
- const val initialCapital=500000.0
+ const val initialCapital=10000000.0
  private const val KEY="options_paper_trades_v1"
+ private const val CAPITAL_KEY="options_paper_virtual_capital"
+ fun capital(context:Context):Double=context.getSharedPreferences("ema_preferences",Context.MODE_PRIVATE).getFloat(CAPITAL_KEY,initialCapital.toFloat()).toDouble()
+ fun setCapital(context:Context,value:Double){context.getSharedPreferences("ema_preferences",Context.MODE_PRIVATE).edit().putFloat(CAPITAL_KEY,value.toFloat()).apply()}
  private fun stamp()=SimpleDateFormat("dd MMM yyyy HH:mm",Locale.US).format(Date())
  fun read(context:Context):List<PaperTradePosition> = runCatching{
   val a=JSONArray(context.getSharedPreferences("ema_preferences",Context.MODE_PRIVATE).getString(KEY,"[]")?:"[]")
@@ -30,7 +33,7 @@ object PaperTradingRepository{
  }.getOrDefault(emptyList())
  private fun write(context:Context,rows:List<PaperTradePosition>){val a=JSONArray();rows.forEach{a.put(it.toJson())};context.getSharedPreferences("ema_preferences",Context.MODE_PRIVATE).edit().putString(KEY,a.toString()).apply()}
  fun open(context:Context,symbol:String,expiry:String,name:String,s:OptionsStrategy):PaperTradePosition?{
-  val rows=read(context);val reserve=estimatedRisk(s);val available=initialCapital-rows.filter{it.status=="OPEN"}.sumOf{it.reservedCapital}
+  val rows=read(context);val reserve=estimatedRisk(s);val available=capital(context)-rows.filter{it.status=="OPEN"}.sumOf{it.reservedCapital}
   if(reserve>available)return null
   val legs=s.legs.map{PaperTradeLeg(it.right,it.action,it.strike,it.premium,it.premium,it.lots*it.lotSize)}
   val net=s.legs.sumOf{(if(it.action=="BUY")1 else -1)*it.premium*it.lots*it.lotSize}

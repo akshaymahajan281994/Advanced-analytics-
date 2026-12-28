@@ -16,6 +16,9 @@ data class OptionsStrategy(val name:String,val legs:List<OptionsLeg>,val spot:Do
 data class OptionCandle(val timestamp:String,val open:Double,val high:Double,val low:Double,val close:Double,val volume:Double=0.0,val openInterest:Double=0.0)
 
 object OptionsIntelligenceEngine{
+
+data class OptionsRecommendation(val name:String,val bias:String,val rationale:String,val riskNote:String,val strategy:OptionsStrategy)
+
  fun buildStrategy(name:String,chain:JSONArray,spot:Double,lotSize:Int,lots:Int):OptionsStrategy?{
   if(spot<=0||lotSize<=0||lots<=0)return null
   val rows=(0 until chain.length()).mapNotNull{chain.optJSONObject(it)}.map{Triple(it.optDouble("strike_price"),it.optJSONObject("call_options"),it.optJSONObject("put_options"))}.filter{it.first>0}.sortedBy{it.first}
@@ -49,6 +52,31 @@ object OptionsIntelligenceEngine{
   val legs=s.legs.joinToString("\n"){it.action+" "+it.right+" "+String.format(Locale.US,"%.0f",it.strike)+" · premium "+String.format(Locale.US,"%.2f",it.premium)+" · "+it.lots+" lot(s)"}
   fun rupee(v:Double)=String.format(Locale.US,"₹%,.2f",v)
   return "Spot · "+rupee(spot)+"\nLot size · "+s.legs.first().lotSize+"\n\nLEGS\n"+legs+"\n\nMax profit in displayed range · "+rupee(best)+"\nMax loss in displayed range · "+rupee(worst)+"\nBreakeven estimate · "+(if(be.isEmpty())"Not found" else be.joinToString(" / "){rupee(it)})+"\n\nExpiry payoff estimate before brokerage, taxes and slippage. Range-based max profit/loss is not a broker margin estimate."
+ }
+
+ fun recommend(chain:JSONArray,spot:Double,lotSize:Int):List<OptionsRecommendation>{
+  if(chain.length()==0||spot<=0||lotSize<=0)return emptyList()
+  val rows=(0 until chain.length()).mapNotNull{chain.optJSONObject(it)}.sortedBy{it.optDouble("strike_price")}
+  val callWriting=rows.sumOf{r->val m=r.optJSONObject("call_options")?.optJSONObject("market_data");val oi=m?.optDouble("oi",0.0)?:0.0;val prev=m?.optDouble("prev_oi",oi)?:oi;val ltp=m?.optDouble("ltp",0.0)?:0.0;val close=m?.optDouble("close_price",0.0)?:0.0;if(oi>prev&&close>0&&ltp<close)oi-prev else 0.0}
+  val putWriting=rows.sumOf{r->val m=r.optJSONObject("put_options")?.optJSONObject("market_data");val oi=m?.optDouble("oi",0.0)?:0.0;val prev=m?.optDouble("prev_oi",oi)?:oi;val ltp=m?.optDouble("ltp",0.0)?:0.0;val close=m?.optDouble("close_price",0.0)?:0.0;if(oi>prev&&close>0&&ltp<close)oi-prev else 0.0}
+  val callUnwind=rows.sumOf{r->val m=r.optJSONObject("call_options")?.optJSONObject("market_data");val oi=m?.optDouble("oi",0.0)?:0.0;val prev=m?.optDouble("prev_oi",oi)?:oi;if(oi<prev)prev-oi else 0.0}
+  val putUnwind=rows.sumOf{r->val m=r.optJSONObject("put_options")?.optJSONObject("market_data");val oi=m?.optDouble("oi",0.0)?:0.0;val prev=m?.optDouble("prev_oi",oi)?:oi;if(oi<prev)prev-oi else 0.0}
+  val callOi=rows.sumOf{it.optJSONObject("call_options")?.optJSONObject("market_data")?.optDouble("oi",0.0)?:0.0}
+  val putOi=rows.sumOf{it.optJSONObject("put_options")?.optJSONObject("market_data")?.optDouble("oi",0.0)?:0.0}
+  val pcr=if(callOi>0)putOi/callOi else 1.0
+  val bullScore=(putWriting+callUnwind)*(if(pcr>1.0)1.15 else 1.0)
+  val bearScore=(callWriting+putUnwind)*(if(pcr<1.0)1.15 else 1.0)
+  val bias=when{bullScore>bearScore*1.2->"Bullish";bearScore>bullScore*1.2->"Bearish";else->"Neutral / mixed"}
+  val picks=when(bias){
+   "Bullish"->listOf("Bull Call Spread" to "Put-side writing / call unwinding and PCR support a bullish positioning bias.","Long Call" to "Directional bullish alternative; premium paid is at risk.")
+   "Bearish"->listOf("Bear Put Spread" to "Call-side writing / put unwinding and PCR support a bearish positioning bias.","Long Put" to "Directional bearish alternative; premium paid is at risk.")
+   else->listOf("Iron Condor" to "Mixed positioning suggests a range setup; defined wings cap expiry payoff risk.","Long Straddle" to "Alternative volatility expansion setup if the underlying makes a sufficiently large move.")
+  }
+  return picks.mapNotNull{(name,why)->
+   val strategy=buildStrategy(name,chain,spot,lotSize,1)?:return@mapNotNull null
+   val confidence=when{abs(bullScore-bearScore)>max(100.0,(bullScore+bearScore)*0.25)->"Stronger chain alignment";else->"Moderate / mixed chain alignment"}
+   OptionsRecommendation(name,bias,why+" PCR "+String.format(Locale.US,"%.2f",pcr)+". "+confidence+".", "Defined-risk payoff at expiry; premiums, liquidity, gap risk and slippage still matter.",strategy)
+  }
  }
  fun backtest(candles:List<OptionCandle>,interval:String,contract:String,expiry:String):String{
   val bars=candles.sortedBy{it.timestamp}.filter{it.open>0&&it.close>0}
