@@ -226,8 +226,12 @@ data class OptionsRecommendation(
   val first=bars.first();val last=bars.last()
   val highest=bars.maxOf{it.high};val lowest=bars.minOf{it.low}
   val periodReturn=(last.close/first.open-1.0)*100.0
-  var peak=0.0;var maxDrawdown=0.0
-  closes.forEach{price->peak=max(peak,price);if(peak>0)maxDrawdown=max(maxDrawdown,(peak-price)/peak)}
+  // Use intrabar highs and lows; close-only drawdown can understate option risk.
+  var peak=bars.first().high;var maxDrawdown=0.0
+  bars.forEach{bar->
+   peak=max(peak,bar.high)
+   if(peak>0)maxDrawdown=max(maxDrawdown,(peak-bar.low)/peak)
+  }
   val returns=closes.zipWithNext().mapNotNull{(a,b)->if(a>0&&b>0)b/a-1.0 else null}
   val mean=returns.average().takeIf{it.isFinite()}?:0.0
   val barVol=if(returns.size>1)kotlin.math.sqrt(returns.sumOf{(it-mean)*(it-mean)}/(returns.size-1))*100.0 else 0.0
@@ -273,23 +277,24 @@ data class OptionsRecommendation(
    "10,000 bootstrap paths · 5th percentile "+String.format(Locale.US,"%+.2f%%",samples[499])+
     " · Median "+String.format(Locale.US,"%+.2f%%",samples[5000])+" · 95th percentile "+String.format(Locale.US,"%+.2f%%",samples[9499])
   }
-  return "CONTRACT · "+contract+"\nEXPIRY · "+expiry+" · INTERVAL · "+interval+
-   "\nCANDLES · "+bars.size+" · "+first.timestamp+" to "+last.timestamp+
-   "\n\nHISTORICAL PREMIUM REVIEW (independent of trade signals)"+
-   "\nFirst traded open · ₹"+String.format(Locale.US,"%.2f",first.open)+
-   "\nLast available close · ₹"+String.format(Locale.US,"%.2f",last.close)+
-   "\nPremium change · "+String.format(Locale.US,"%+.2f%%",periodReturn)+
-   "\nObserved premium range · ₹"+String.format(Locale.US,"%.2f",lowest)+"–₹"+String.format(Locale.US,"%.2f",highest)+
-   "\nMaximum peak-to-trough drawdown · "+String.format(Locale.US,"%.2f%%",maxDrawdown*100)+
-   "\nPer-candle return volatility · "+String.format(Locale.US,"%.2f%%",barVol)+
-   "\nAverage reported volume · "+String.format(Locale.US,"%.0f",averageVolume)+
-   "\nHistorical OI · "+(if(bars.any{it.openInterest>0})"first "+String.format(Locale.US,"%.0f",bars.first{it.openInterest>0}.openInterest)+" · last "+String.format(Locale.US,"%.0f",bars.last{it.openInterest>0}.openInterest) else "not supplied by expired-candle response")+
-    "\nHistorical IV / Greeks · Not supplied by this candle endpoint"+
-   "\nLatest premium trend · "+trend+
-   "\nExpiry-day candle present · "+(if(expiryCandle)"Yes" else "No — last available candle is "+last.timestamp)+
-   "\n\nEMA 20/50 CROSSOVER VALIDATION"+
-   "\n"+trainAndTest+"\n\nMONTE CARLO"+
-   "\n"+monteCarlo+
-   "\n\nMethod: actual expired-contract OHLC; long-premium EMA20/50 signals on completed candles; next-candle open execution; estimated 0.15% friction per side. Premium review is descriptive, not a prediction. Last available close is not represented as official exchange settlement."
+  val sampleVerdict=when{
+   bars.size<51->"INSUFFICIENT SAMPLE · "+bars.size+" candles; at least 51 are required before EMA20/50 crossover testing can begin. No trade-performance conclusion is drawn."
+   trades.isEmpty()->"NO SIGNAL · Enough candles were available, but no completed EMA20/50 crossover trade was generated."
+   else->"TESTED · "+trades.size+" crossover trade(s) evaluated; inspect out-of-sample results before judging the method."
+  }
+  val dataQuality=if(expiryCandle)"Expiry-day candle is present." else "Expiry-day candle is missing; series ends "+last.timestamp+"."
+  return "HISTORICAL TAKEAWAY\\n"+sampleVerdict+
+   "\\nPremium moved "+String.format(Locale.US,"%+.1f%%",periodReturn)+" across "+bars.size+" candles. "+
+   (if(periodReturn>0)"The option premium rose over this sample; that alone does not establish a repeatable trading edge." else if(periodReturn<0)"The option premium fell over this sample; a long-premium position would have faced adverse direction." else "The option premium was broadly unchanged over this sample.")+
+   "\\n\\nKEY RISK & DATA\\nPeak-to-trough intrabar drawdown "+String.format(Locale.US,"%.1f%%",maxDrawdown*100)+
+   " · premium range ₹"+String.format(Locale.US,"%.2f",lowest)+"–₹"+String.format(Locale.US,"%.2f",highest)+
+   " · per-candle volatility "+String.format(Locale.US,"%.1f%%",barVol)+
+   "\\n"+dataQuality+
+   "\\nHistorical OI "+(if(bars.any{it.openInterest>0})"available · first "+String.format(Locale.US,"%.0f",bars.first{it.openInterest>0}.openInterest)+" / last "+String.format(Locale.US,"%.0f",bars.last{it.openInterest>0}.openInterest) else "not supplied")+
+   " · Historical IV/Greeks not supplied by this candle endpoint."+
+   "\\n\\nEMA20/50 TEST\\n"+trainAndTest+
+   "\\n\\nMONTE CARLO\\n"+monteCarlo+
+   "\\n\\nCONTRACT · "+contract+" · EXPIRY "+expiry+" · "+interval+
+   "\\nActual expired-contract OHLC only. Signals use completed candles, next-candle open execution and estimated 0.15% friction per side. Historical test, not a prediction; last available close is not official settlement."
  }
 }
