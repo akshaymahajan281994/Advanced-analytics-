@@ -77,13 +77,14 @@ object ExpiredOptionsRepository{
   * exchange-holiday shifts. Empty months are skipped; API failures are surfaced
   * if no usable expiry can be discovered.
   */
- fun findLatestAvailableExpiries(token:String,underlyingKey:String,referenceDate:LocalDate,count:Int=12):List<Pair<String,List<ExpiredOptionContract>>>{
+ fun findLatestAvailableExpiries(token:String,underlyingKey:String,referenceDate:LocalDate,count:Int=12,onProgress:(Int,String)->Unit = {_,_->}):List<Pair<String,List<ExpiredOptionContract>>>{
   require(count in 1..12)
   var month=YearMonth.from(referenceDate)
   val found=mutableListOf<Pair<String,List<ExpiredOptionContract>>>()
   var lastError:Exception?=null
-  repeat(18){
+  repeat(18){monthIndex->
    if(found.size>=count)return@repeat
+   onProgress(((monthIndex+1)*100/18).coerceIn(0,100),"Searching expiry months · "+(monthIndex+1)+" / 18 · Found "+found.size+" / "+count)
    val candidate=month.atEndOfMonth().with(TemporalAdjusters.previousOrSame(DayOfWeek.TUESDAY))
    for(date in listOf(candidate,candidate.minusDays(1)).distinct()){
     if(!date.isBefore(referenceDate)||found.any{it.first==date.toString()})continue
