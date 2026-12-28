@@ -108,6 +108,8 @@ object OptionChainAnalysisEngine {
         val putWriting=strikes.filter{it.putDeltaOi>0&&it.putPremiumChange<0}.maxByOrNull{it.putDeltaOi}
         val callUnwind=strikes.filter{it.callDeltaOi<0}.maxByOrNull{abs(it.callDeltaOi)}
         val putUnwind=strikes.filter{it.putDeltaOi<0}.maxByOrNull{abs(it.putDeltaOi)}
+        val callSignals=strikes.filter{abs(it.callDeltaOi)>0}.sortedByDescending{abs(it.callDeltaOi)}.take(3)
+        val putSignals=strikes.filter{abs(it.putDeltaOi)>0}.sortedByDescending{abs(it.putDeltaOi)}.take(3)
         val near=strikes.filter{abs(it.strike-spot)<=max(spot*0.05,1.0)}
         val callAdded=near.sumOf{max(0.0,it.callDeltaOi)}
         val putAdded=near.sumOf{max(0.0,it.putDeltaOi)}
@@ -132,7 +134,9 @@ object OptionChainAnalysisEngine {
             append("Call OI reduction: ").append(callUnwind?.let{"₹"+fmt(it.strike)+" · OI "+compact(it.callDeltaOi)}?:"No material call OI reduction").append(".\n")
             append("Put OI reduction: ").append(putUnwind?.let{"₹"+fmt(it.strike)+" · OI "+compact(it.putDeltaOi)}?:"No material put OI reduction").append(".\n")
             append("Near-spot additions · CE ").append(compact(callAdded)).append(" / PE ").append(compact(putAdded))
-            append(" · reductions · CE ").append(compact(callRemoved)).append(" / PE ").append(compact(putRemoved)).append(".")
+            append(" · reductions · CE ").append(compact(callRemoved)).append(" / PE ").append(compact(putRemoved)).append(".\n")
+            append("Largest CE strike signals: ").append(callSignals.joinToString("; "){ "₹"+fmt(it.strike)+" "+classify(it.callPremiumChange,it.callDeltaOi)+" (ΔOI "+compact(it.callDeltaOi)+")" }.ifBlank{"No material CE OI change"}).append(".\n")
+            append("Largest PE strike signals: ").append(putSignals.joinToString("; "){ "₹"+fmt(it.strike)+" "+classify(it.putPremiumChange,it.putDeltaOi)+" (ΔOI "+compact(it.putDeltaOi)+")" }.ifBlank{"No material PE OI change"}).append(".")
         }
         val levels="Highest Call OI: ₹"+(callWall?.strike?.let{fmt(it)}?:"—")+" ("+(callWall?.let{compact(it.call.oi)}?:"—")+") · possible resistance.\n"+
             "Highest Put OI: ₹"+(putWall?.strike?.let{fmt(it)}?:"—")+" ("+(putWall?.let{compact(it.put.oi)}?:"—")+") · possible support.\n"+
