@@ -28,8 +28,12 @@ data class UnderlyingContext(
  val patternStatus:String?,
  val patternQuality:Int?,
  val asOf:String,
- val patternTimeframe:String="Daily"
+ val patternTimeframe:String="Daily",
+ val timeframeReadings:List<TimeframeReading> = emptyList(),
+ val alignmentLabel:String="Daily-only context"
 )
+data class TimeframeReading(val timeframe:String,val bias:String,val score:Int,val asOf:String,val candleCount:Int)
+
 data class OptionsRecommendation(
  val name:String,val bias:String,val rationale:String,val riskNote:String,val strategy:OptionsStrategy,
  val score:Int,val coveragePct:Int,val liquidityNote:String,val payoffNote:String
