@@ -4490,10 +4490,10 @@ private fun homeStockSearch(){
    content.addView(tabs)
    when(researchTab){
     0->{
-     card("HISTORICAL PERFORMANCE","Review up to 12 completed expiries using actual expired-contract candles. Compare intraday and positional results, CE versus PE, expiry-wise performance, drawdown and strategy breakdown.")
-     content.addView(btn("Run 12-expiry historical validation",true){runOptionsHistoricalReview(stock,researchSpot)})
-     card("WHAT THIS TELLS YOU","Whether similar historical premium setups and replayed strategy structures performed consistently. It does not forecast the next expiry.")
-     card("DATA INTEGRITY","Historical OI snapshots are date-specific and sparse. Intraday historical OI/Greeks are not invented; reconstructed daily Greeks are clearly labelled.")
+     card("12-EXPIRY REVIEW","Actual expired-option data · CE / PE · Intraday / positional")
+     content.addView(btn("Run historical analysis  ›",true){runOptionsHistoricalReview(stock,researchSpot)})
+     card("RESULTS","Expiry-wise performance, historical hit rates, risk and strategy comparisons.")
+     card("DATA","Uses available expired-contract candles. Missing historical OI/Greeks are never fabricated.")
     }
     1->{
      card("ANALYSE UPCOMING CONTRACT","Select the live contract you are considering. The engine checks its current quote, expiry payoff, option-chain strategy evidence and available underlying context.")
@@ -4582,7 +4582,7 @@ private fun homeStockSearch(){
         val (expiry,contracts)=pair
         val base=22+(expiryIndex*73/expiryBatch.size.coerceAtLeast(1))
         fun expiryProgress(stage:Int)=22+(((expiryIndex+stage/100.0)*73.0/expiryBatch.size.coerceAtLeast(1)).toInt())
-        updateProgress(expiryProgress(5),"Expiry "+(expiryIndex+1)+" / "+expiryBatch.size+" · "+expiry+" · Loading underlying history…")
+        updateProgress(expiryProgress(5),"Expiry "+(expiryIndex+1)+" / "+expiryBatch.size+" · "+expiry+" · "+contracts.size+" contracts · Underlying history")
         totalContracts+=contracts.size
         val expiryDate=LocalDate.parse(expiry)
         val fromDate=expiryDate.minusDays(90).toString()
@@ -4592,7 +4592,7 @@ private fun homeStockSearch(){
          expiryReports.add("EXPIRY · "+expiry+"\nSkipped · historical underlying candles unavailable; no strike was selected using today's spot.")
          return@forEach
         }
-        updateProgress(expiryProgress(20),"Expiry "+(expiryIndex+1)+" / "+expiryBatch.size+" · Downloading historical OI snapshots…")
+        updateProgress(expiryProgress(20),"Expiry "+(expiryIndex+1)+" / "+expiryBatch.size+" · "+expiry+" · "+contracts.size+" contracts · Historical OI snapshots")
         val historicalOiSnapshots=listOf(30L,10L,1L).mapNotNull{daysBack->
          ExpiredOptionsRepository.fetchLatestHistoricalOi(token,stock.underlyingKey,expiry,expiryDate.minusDays(daysBack))
         }.distinctBy{it.date}.sortedBy{it.date}
@@ -4603,7 +4603,7 @@ private fun homeStockSearch(){
         val replayStrikes=contracts.map{it.strike}.filter{it>0}.distinct().sortedBy{kotlin.math.abs(it-historicalSpot)}.take(5).sorted()
         val replayReports=mutableListOf<String>()
         for((interval,label) in listOf("30minute" to "INTRADAY","day" to "POSITIONAL")){ 
-         updateProgress(expiryProgress(if(label=="INTRADAY")35 else 55),"Expiry "+(expiryIndex+1)+" / "+expiryBatch.size+" · Downloading "+label+" replay candles…")
+         updateProgress(expiryProgress(if(label=="INTRADAY")35 else 55),"Expiry "+(expiryIndex+1)+" / "+expiryBatch.size+" · "+expiry+" · "+contracts.size+" contracts · "+label+" replay")
          val underlyingReplay=if(interval=="day")underlyingBars else try{
           ExpiredOptionsRepository.fetchUnderlyingCandles(token,stock.underlyingKey,interval,expiry,fromDate)
          }catch(e:Exception){emptyList()}
@@ -4627,7 +4627,7 @@ private fun homeStockSearch(){
         val put=contracts.filter{it.type=="PE"&&it.strike>0}.minByOrNull{kotlin.math.abs(it.strike-historicalSpot)}
         val contractReports=mutableListOf<String>()
         listOfNotNull(call,put).forEachIndexed{contractIndex,contract->
-         updateProgress(expiryProgress(70+contractIndex*12),"Expiry "+(expiryIndex+1)+" / "+expiryBatch.size+" · Analysing "+contract.type+" contract…")
+         updateProgress(expiryProgress(70+contractIndex*12),"Expiry "+(expiryIndex+1)+" / "+expiryBatch.size+" · "+expiry+" · "+(contractIndex+1)+" / 2 · "+contract.tradingSymbol)
          successfulContracts++
          val side=if(contract.type=="CE")"CALL" else "PUT"
          var usable=false
@@ -4661,9 +4661,18 @@ private fun homeStockSearch(){
            " · PE wall ₹"+(putWall?.strike?.let{String.format(Locale.US,"%.0f",it)}?:"—")
          }
         oiReports.add("EXPIRY "+expiry+"\n"+oiReport)
-        expiryReports.add("EXPIRY · "+expiry+"\nContracts · "+contracts.size+" · Historical reference · "+referenceDate+
-         " · Spot ₹"+money(historicalSpot)+"\n"+replayReports.joinToString("\n\n")+"\n\n"+
-         (if(contractReports.isEmpty())"No CE/PE contracts available." else contractReports.joinToString("\n\n")))
+        val callName=call?.tradingSymbol?:"CE unavailable"
+        val putName=put?.tradingSymbol?:"PE unavailable"
+        val replayShort=replayReports.map{raw->
+         val lines=raw.lines()
+         lines.take(3).joinToString(" · ").take(220)
+        }
+        expiryReports.add(
+         expiry+"  |  "+contracts.size+" contracts"+
+         "\nReference spot ₹"+money(historicalSpot)+" · "+referenceDate+
+         "\nCE "+callName+" · PE "+putName+
+         "\n"+(if(replayShort.isEmpty())"Replay unavailable" else replayShort.joinToString("\n"))
+        )
        }
        val validationReport=validationSamples.entries.joinToString("\n\n"){(label,samples)->
         label+"\n"+HistoricalStrategyValidator.analyseAcrossExpiries(samples)
@@ -4673,9 +4682,9 @@ private fun homeStockSearch(){
         "\nCompleted expiries discovered · "+expiryBatch.size+" / 12 · Contracts discovered · "+totalContracts+
         "\nCE/PE contracts analysed · "+successfulContracts+
         "\n\n"+(if(validationReport.isBlank())"No validation samples were available." else validationReport)+
-        "\n\nEXPIRY-WISE CONTRACT REVIEW\n"+expiryReports.joinToString("\n\n────────────────────\n\n")+
-        "\n\nHISTORICAL OI SNAPSHOTS\n"+oiReports.joinToString("\n\n")+
-        "\n\nMETHOD NOTE\nFor each expiry, nearest available CE and PE strikes are selected using historical underlying spot around 30 days before expiry, never today's spot. Intraday (30-minute) and positional (daily) results are validated separately. Each expiry has its own chronological 70/30 train/test split; target/stop is selected only on the earlier segment and tested on the later segment. Pooled metrics combine later holdout trades. The event-driven replay evaluates multi-leg structures from synchronized actual expired-contract OHLC around historical EMA20/50 cross events. It is a rules-based structure replay, not a reconstruction of historical live option-chain recommendations because complete intraday OI/IV snapshots are unavailable. The separate EMA validation remains a benchmark. Actual expired-contract OHLC only; no synthetic premiums. Daily IV/Greeks are model-reconstructed from actual daily option and underlying closes using Black–Scholes (6.5% risk-free rate, 0% dividend yield), not exchange-published historical snapshots."
+        "\n\nEXPIRY-WISE SUMMARY\n"+expiryReports.join("\n\n")+
+        "\n\nHISTORICAL OI SNAPSHOTS\n"+oiReports.join("\n")+
+        "\n\nMETHOD\nActual expired-option OHLC. Each expiry uses historical spot for strike selection. Intraday and positional results are separate. Holdout metrics are chronological; historical OI/IV gaps are not fabricated. Daily Greeks are model-reconstructed, not exchange snapshots."
        runOnUiThread{progress.progress=100;progress.setMessage("Analysis complete · all available expiry data processed.");progress.dismiss();if(!isFinishing)themedDialog().setTitle(stock.symbol+" · 12-Expiry Review").setMessage(report).setPositiveButton("Close",null).show()}
       }catch(e:Exception){
        val message=when(e){
