@@ -4325,7 +4325,7 @@ private fun homeStockSearch(){
    }
    heading("OPTIONS INTELLIGENCE","Defined-risk strategy analysis · Historical expired-option validation")
    content.addView(btn("Strategy Lab  ›",true){openOptionsStrategyLab(stock,chain,spot)})
-   content.addView(btn("Historical Options Backtest  ›",false){openOptionsHistoricalBacktest(stock,spot)})
+   content.addView(btn("Options Research Lab  ›",false){openOptionsHistoricalBacktest(stock,chain,spot)})
    content.addView(btn("Select CE / PE · Buy or Sell  ›",true){openCustomOptionTradeDialog(stock,chain,spot)})
    content.addView(btn("View Paper Trading Portfolio  ›",false){render("Paper Trading")})
    card("DATA ACCESS","Expired option contracts and candles require Upstox Plus API access. No synthetic option prices are used. Paper analysis only · no orders placed.")
@@ -4463,7 +4463,94 @@ private fun homeStockSearch(){
    dialog.show()
   }
 
-  private fun openOptionsHistoricalBacktest(stock:FnoEquity,spot:Double){
+  private fun openOptionsHistoricalBacktest(stock:FnoEquity,chain:org.json.JSONArray,spot:Double){
+   if(TokenVault.read(this).isNullOrBlank()){toast("Connect Upstox before opening Options Research Lab.");return}
+   val rows=(0 until chain.length()).mapNotNull{chain.optJSONObject(it)}.filter{it.optDouble("strike_price")>0}.sortedBy{it.optDouble("strike_price")}
+   if(rows.isEmpty()){toast("Load the live option chain first.");return}
+   val root=LinearLayout(this).apply{orientation=1;setPadding(dp(12),dp(8),dp(12),dp(8))}
+   val tabs=LinearLayout(this).apply{orientation=0}
+   val body=LinearLayout(this).apply{orientation=1}
+   val scroll=ScrollView(this).apply{isFillViewport=true;addView(body)}
+   val host=LinearLayout(this).apply{orientation=1;addView(tabs);addView(scroll,LinearLayout.LayoutParams(-1,dp(510)))}
+   val dialog=themedDialog().setTitle(stock.symbol+" · Options Research Lab").setView(host).setNegativeButton("Close",null).create()
+   val strikes=rows.map{it.optDouble("strike_price")}
+   val strike=Spinner(this,Spinner.MODE_DROPDOWN).apply{stylePaletteSpinner(this);adapter=compactSpinnerAdapter(strikes.map{"₹"+String.format(Locale.US,"%.0f",it)});setSelection(strikes.indices.minByOrNull{kotlin.math.abs(strikes[it]-spot)}?:0)}
+   val right=Spinner(this,Spinner.MODE_DROPDOWN).apply{stylePaletteSpinner(this);adapter=compactSpinnerAdapter(listOf("CE · Call","PE · Put"))}
+   val action=Spinner(this,Spinner.MODE_DROPDOWN).apply{stylePaletteSpinner(this);adapter=compactSpinnerAdapter(listOf("BUY","SELL"))}
+   val style=Spinner(this,Spinner.MODE_DROPDOWN).apply{stylePaletteSpinner(this);adapter=compactSpinnerAdapter(listOf("Intraday · 30-minute","Positional · Daily"))}
+   val lots=EditText(this).apply{hint="Lots";inputType=InputType.TYPE_CLASS_NUMBER;setText("1");setTextColor(ink())}
+   val target=EditText(this).apply{hint="Target premium (₹)";inputType=InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_FLAG_DECIMAL;setTextColor(ink())}
+   val stop=EditText(this).apply{hint="Stop-loss premium (₹)";inputType=InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_FLAG_DECIMAL;setTextColor(ink())}
+   val result=txt("Choose a contract and tap Analyse. This is research support, not a probability guarantee.",11f,muted())
+   val tradePlan=txt("Your trade plan will appear here.",11f,muted())
+   fun field(label:String,v:View){body.addView(txt(label,9f,muted(),true));body.addView(v)}
+   fun heading2(title:String,description:String){body.addView(txt(title,14f,ink(),true).apply{setPadding(0,dp(10),0,dp(4))});body.addView(txt(description,11f,muted()).apply{setPadding(0,0,0,dp(8))})}
+   fun tab(which:Int){
+    body.removeAllViews()
+    when(which){
+     0->{
+      heading2("HISTORICAL PERFORMANCE","Review up to 12 completed expiries using actual expired-contract candles. Compare intraday and positional results, CE versus PE, expiry-wise performance, drawdown and strategy breakdown.")
+      body.addView(btn("Run 12-expiry historical validation",true){dialog.dismiss();runOptionsHistoricalReview(stock,spot)})
+      heading2("WHAT IT TELLS YOU","Whether similar historical premium setups and replayed strategy structures performed consistently. It does not forecast the next expiry.")
+      body.addView(txt("Historical OI snapshots are date-specific and sparse. Intraday historical OI/Greeks are not invented; reconstructed daily Greeks are clearly labelled.",10f,muted()))
+     }
+     1->{
+      heading2("ANALYSE UPCOMING CONTRACT","Select the live contract you are considering. The engine checks its current quote, expiry payoff, option-chain strategy evidence and available underlying context.")
+      field("OPTION TYPE",right);field("STRIKE",strike);field("ACTION",action);field("TRADING STYLE",style);field("LOTS",lots);field("TARGET PREMIUM",target);field("STOP-LOSS PREMIUM",stop)
+      body.addView(btn("Analyse current setup",true){
+       val row=rows.getOrNull(strike.selectedItemPosition)?:return@btn
+       val side=if(right.selectedItemPosition==0)"CE" else "PE"
+       val market=row.optJSONObject(if(side=="CE")"call_options" else "put_options")?.optJSONObject("market_data")
+       val ltp=market?.optDouble("ltp",0.0)?:0.0
+       val buying=action.selectedItemPosition==0
+       val quote=(if(buying)market?.optDouble("ask_price",0.0) else market?.optDouble("bid_price",0.0))?:0.0
+       val premium=quote.takeIf{it>0&&it.isFinite()}?:ltp
+       val count=(lots.text.toString().toIntOrNull()?:1).coerceIn(1,100)
+       if(premium<=0){result.text="No valid live premium. Refresh the option chain.";return@btn}
+       val contractStrike=strikes[strike.selectedItemPosition]
+       val strategy=OptionsStrategy((if(buying)"BUY " else "SELL ")+side+" "+contractStrike,
+        listOf(OptionsLeg(side,if(buying)"BUY" else "SELL",contractStrike,premium,count,stock.lotSize)),spot)
+       val (maxProfit,maxLoss)=OptionsIntelligenceEngine.expiryExtrema(strategy)
+       val breakevens=OptionsIntelligenceEngine.breakevens(strategy).joinToString(" / "){money(it)}
+       val context=fnoUnderlyingContext?.takeIf{fnoUnderlyingContextFor==stock.symbol}
+       val recs=OptionsIntelligenceEngine.recommend(chain,spot,stock.lotSize,context)
+       val directional=if(side=="CE")"BULLISH" else "BEARISH"
+       val aligned=recs.filter{it.bias.equals(directional,true)}.take(3)
+       result.text=stock.symbol+" · "+side+" · ₹"+String.format(Locale.US,"%.0f",contractStrike)+
+        "\nSpot ₹"+money(spot)+" · Premium ₹"+money(premium)+" · "+action.selectedItem+
+        "\nUnderlying trend · "+(context?.trendLabel?:"Unavailable")+
+        "\nChart pattern · "+(context?.patternName?:"Unavailable")+" · "+(context?.patternDirection?:"No direction")+
+        "\nAligned strategy evidence · "+(if(aligned.isEmpty())"None" else aligned.joinToString("; "){it.name+" ("+it.score+"/100)"})+
+        "\nExpiry breakeven · "+breakevens+
+        "\nMaximum expiry profit · "+money(maxProfit)+" · Maximum expiry loss · "+money(maxLoss)+
+        "\n\nThis is a current-context assessment, not a calibrated probability of success. Historical hit rate for this exact contract/setup is not yet calculated."
+       tradePlan.text="TRADE PLAN · "+stock.symbol+" "+side+" "+contractStrike+
+        "\nAction · "+action.selectedItem+" · Lots · "+count+" · Style · "+style.selectedItem+
+        "\nReference premium · ₹"+money(premium)+" · Spot · ₹"+money(spot)+
+        "\nTarget premium · "+(target.text.toString().toDoubleOrNull()?.let{money(it)}?:"Not set")+
+        "\nStop premium · "+(stop.text.toString().toDoubleOrNull()?.let{money(it)}?:"Not set")+
+        "\nExpiry breakeven · "+breakevens+
+        "\nMaximum expiry profit/loss · "+money(maxProfit)+" / "+money(maxLoss)+
+        "\n\nReview liquidity and bid-ask spread. Define invalidation before entry. Paper-test the setup; no live order is placed."
+      })
+      body.addView(result)
+      heading2("HOW TO READ THIS","Strategy scores are evidence rankings, not probabilities. If trend, chart pattern and option flow conflict, treat that as a warning rather than forcing a trade.")
+     }
+     else->{
+      heading2("TRADE PLAN & RISK","Review the proposed contract, entry reference, target, stop and expiry payoff before paper execution.")
+      body.addView(tradePlan)
+      body.addView(btn("Open paper trading portfolio",true){dialog.dismiss();render("Paper Trading")})
+     }
+    }
+   }
+   listOf("History","Analyse","Trade Plan").forEachIndexed{index,label->
+    tabs.addView(btn(label,index==0){tab(index);for(i in 0 until tabs.childCount)tabs.getChildAt(i).alpha=if(i==index)1f else 0.65f},
+     LinearLayout.LayoutParams(0,dp(42),1f).apply{marginEnd=dp(4)})
+   }
+   tab(0);dialog.show()
+  }
+
+  private fun runOptionsHistoricalReview(stock:FnoEquity,spot:Double){
    val token=TokenVault.read(this)
    if(token.isNullOrBlank()){toast("Connect Upstox before historical options analysis.");return}
    val info=LinearLayout(this).apply{
