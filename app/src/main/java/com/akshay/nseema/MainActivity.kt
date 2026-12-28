@@ -4590,7 +4590,7 @@ private fun homeStockSearch(){
         val historicalReference=underlyingBars.lastOrNull{it.close>0}
         if(historicalReference==null){
          expiryReports.add("EXPIRY · "+expiry+"\nSkipped · historical underlying candles unavailable; no strike was selected using today's spot.")
-         return@forEach
+         return@forEachIndexed
         }
         updateProgress(expiryProgress(20),"Expiry "+(expiryIndex+1)+" / "+expiryBatch.size+" · "+expiry+" · "+contracts.size+" contracts · Historical OI snapshots")
         val historicalOiSnapshots=listOf(30L,10L,1L).mapNotNull{daysBack->
