@@ -4522,10 +4522,11 @@ private fun homeStockSearch(){
      card("SAVED MULTI-LEG RESEARCH",researchStore.savedExpiryCount(stock.symbol).toString()+" expiries · "+researchStore.savedCandleCount(stock.symbol)+" actual option candles stored locally. Only strategies with positive out-of-sample multi-leg evidence are eligible for live display.")
     }
     1->{
-     card("HISTORICAL PERFORMANCE","Review actual expired-contract candles across up to 12 completed expiries.")
-     content.addView(btn("Run 12-expiry historical validation  ›",true){runOptionsHistoricalReview(stock,researchSpot)})
-     card("WHAT IT MEASURES","Expiry-wise holdout performance, premium behaviour, target/stop outcomes and replayed strategy structures where data is available.")
-     card("DATA LIMIT","This is not yet a calibrated comparable-setup probability model. Historical intraday OI/IV snapshots are not available for every decision point.")
+     card("HISTORICAL RESEARCH DATABASE","Download actual expired option and underlying candles across up to 12 completed expiries. Data and validated results are saved locally on this device.")
+     content.addView(btn("Download + analyse historical expiries  ›",true){runOptionsHistoricalReview(stock,researchSpot)})
+     card("MULTI-LEG WALK-FORWARD TEST","The engine compares debit spreads, credit spreads, long premium structures, Iron Condors and Iron Butterflies. Strategy selection uses the earlier 70% of each expiry; the later 30% is held out for evaluation.")
+     card("SAVED DATA",""+researchStore.savedExpiryCount(stock.symbol)+" expiries · "+researchStore.savedCandleCount(stock.symbol)+" actual option candles · "+storedEvidence.size+" strategy evidence records.")
+     card("LIVE SELECTION RULE","Only a strategy with at least 4 expiry samples, 20 holdout trades, positive expectancy and profit factor above 1 can qualify. Otherwise the app displays NO TRADE. Historical results are not guarantees.")
     }
     else->{
      val selected=researchSelected
