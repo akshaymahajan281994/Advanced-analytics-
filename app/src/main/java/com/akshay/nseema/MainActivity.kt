@@ -4467,79 +4467,87 @@ private fun homeStockSearch(){
   private var researchChain:org.json.JSONArray=org.json.JSONArray()
   private var researchSpot=0.0
   private var researchTab=0
-  private var researchResult=""
-  private var researchPlan=""
+  private var researchSelected:OptionsIntelligenceEngine.OptionsRecommendation?=null
+  private var researchLots=1
   private fun openOptionsHistoricalBacktest(stock:FnoEquity,chain:org.json.JSONArray,spot:Double){
    if(TokenVault.read(this).isNullOrBlank()){toast("Connect Upstox before opening Options Research Lab.");return}
    if(chain.length()==0){toast("Load the live option chain first.");return}
-   researchStock=stock;researchChain=chain;researchSpot=spot;researchTab=0;researchResult="";researchPlan=""
+   researchStock=stock;researchChain=chain;researchSpot=spot;researchTab=0;researchSelected=null;researchLots=1
    render("Options Research Lab")
   }
 
   private fun optionsResearchLabPage(){
    val stock=researchStock?:run{render("F&O");return}
    val chain=researchChain
-   val rows=(0 until chain.length()).mapNotNull{chain.optJSONObject(it)}.filter{it.optDouble("strike_price")>0}.sortedBy{it.optDouble("strike_price")}
-   heading(stock.symbol+" · Options Research Lab","Historical evidence → Contract analysis → Trade plan")
+   val context=fnoUnderlyingContext?.takeIf{fnoUnderlyingContextFor==stock.symbol}
+   val opportunities=OptionsIntelligenceEngine.recommend(chain,researchSpot,stock.lotSize,context)
+   heading(stock.symbol+" · Options Research Lab","Automated market scan · Evidence-ranked opportunities")
    content.addView(btn("‹ Back to "+stock.symbol,true){render("F&O Stock")})
    val tabs=LinearLayout(this).apply{orientation=0;gravity=Gravity.CENTER}
-   listOf("History","Analyse","Trade Plan").forEachIndexed{index,label->
+   listOf("Opportunities","History","Trade Plan").forEachIndexed{index,label->
     tabs.addView(btn(label,index==researchTab){researchTab=index;render("Options Research Lab")},
      LinearLayout.LayoutParams(0,dp(42),1f).apply{marginEnd=dp(4)})
    }
    content.addView(tabs)
    when(researchTab){
     0->{
-     card("12-EXPIRY REVIEW","Actual expired-option data · CE / PE · Intraday / positional")
-     content.addView(btn("Run historical analysis  ›",true){runOptionsHistoricalReview(stock,researchSpot)})
-     card("RESULTS","Expiry-wise performance, historical hit rates, risk and strategy comparisons.")
-     card("DATA","Uses available expired-contract candles. Missing historical OI/Greeks are never fabricated.")
+     card("LIVE MARKET SCAN",stock.symbol+" · Spot ₹"+money(researchSpot)+" · "+opportunities.size+" strategy candidates")
+     if(opportunities.isEmpty()){
+      card("NO TRADE","The current chain or underlying context does not provide enough aligned evidence, usable premiums or viable payoff structures. Refresh data and reassess; no trade is better than forcing one.")
+     }else{
+      opportunities.forEachIndexed{index,op->
+       val legs=op.strategy.legs.joinToString("  ·  "){it.action+" "+it.right+" "+String.format(Locale.US,"%.0f",it.strike)}
+       val selected=researchSelected?.name==op.name
+       card((index+1).toString()+". "+op.name+" · "+op.bias,
+        "Evidence rank "+op.score+"/100 · Coverage "+op.coveragePct+"%"+
+        "\n"+legs+
+        "\n"+op.payoffNote+
+        "\n"+op.liquidityNote+
+        "\n"+(if(selected)"SELECTED" else "Tap to build trade plan")) {
+         researchSelected=op;researchTab=2;render("Options Research Lab")
+        }
+      }
+     }
+     card("HOW TO READ THE RANK","The score ranks current option-flow, trend, momentum and pattern evidence. It is not a success probability. Conflicting signals are deliberately downgraded.")
+     card("HISTORICAL MATCHING","The 12-expiry review remains available separately. Exact comparable-setup hit rates are not yet connected to this live ranking; no historical probability is fabricated.")
     }
     1->{
-     card("ANALYSE UPCOMING CONTRACT","Select the live contract you are considering. The engine checks its current quote, expiry payoff, option-chain strategy evidence and available underlying context.")
-     val strikes=rows.map{it.optDouble("strike_price")}
-     val strike=Spinner(this,Spinner.MODE_DROPDOWN).apply{stylePaletteSpinner(this);adapter=compactSpinnerAdapter(strikes.map{"₹"+String.format(Locale.US,"%.0f",it)});setSelection(strikes.indices.minByOrNull{kotlin.math.abs(strikes[it]-researchSpot)}?:0)}
-     val right=Spinner(this,Spinner.MODE_DROPDOWN).apply{stylePaletteSpinner(this);adapter=compactSpinnerAdapter(listOf("CE · Call","PE · Put"))}
-     val action=Spinner(this,Spinner.MODE_DROPDOWN).apply{stylePaletteSpinner(this);adapter=compactSpinnerAdapter(listOf("BUY","SELL"))}
-     val style=Spinner(this,Spinner.MODE_DROPDOWN).apply{stylePaletteSpinner(this);adapter=compactSpinnerAdapter(listOf("Intraday · 30-minute","Positional · Daily"))}
-     val lots=EditText(this).apply{hint="Lots";inputType=InputType.TYPE_CLASS_NUMBER;setText("1");setTextColor(ink())}
-     val target=EditText(this).apply{hint="Target premium (₹)";inputType=InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_FLAG_DECIMAL;setTextColor(ink())}
-     val stop=EditText(this).apply{hint="Stop-loss premium (₹)";inputType=InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_FLAG_DECIMAL;setTextColor(ink())}
-     fun field(label:String,v:View){card(label,"");content.addView(v)}
-     field("OPTION TYPE",right);field("STRIKE",strike);field("ACTION",action);field("TRADING STYLE",style);field("LOTS",lots);field("TARGET PREMIUM",target);field("STOP-LOSS PREMIUM",stop)
-     content.addView(btn("Analyse current setup",true){
-      val row=rows.getOrNull(strike.selectedItemPosition)?:return@btn
-      val side=if(right.selectedItemPosition==0)"CE" else "PE"
-      val market=row.optJSONObject(if(side=="CE")"call_options" else "put_options")?.optJSONObject("market_data")
-      val ltp=market?.optDouble("ltp",0.0)?:0.0
-      val buying=action.selectedItemPosition==0
-      val executable=(if(buying)market?.optDouble("ask_price",0.0) else market?.optDouble("bid_price",0.0))?:0.0
-      val premium=executable.takeIf{it>0&&it.isFinite()}?:ltp
-      val count=(lots.text.toString().toIntOrNull()?:1).coerceIn(1,100)
-      if(premium<=0){researchResult="No valid live premium. Refresh the option chain.";render("Options Research Lab");return@btn}
-      val k=strikes[strike.selectedItemPosition]
-      val strategy=OptionsStrategy((if(buying)"BUY " else "SELL ")+side+" "+k,listOf(OptionsLeg(side,if(buying)"BUY" else "SELL",k,premium,count,stock.lotSize)),researchSpot)
-      val (best,worst)=OptionsIntelligenceEngine.expiryExtrema(strategy)
-      val be=OptionsIntelligenceEngine.breakevens(strategy).joinToString(" / "){money(it)}
-      val context=fnoUnderlyingContext?.takeIf{fnoUnderlyingContextFor==stock.symbol}
-      val aligned=OptionsIntelligenceEngine.recommend(chain,researchSpot,stock.lotSize,context).filter{it.bias.equals(if(side=="CE")"BULLISH" else "BEARISH",true)}.take(3)
-      researchResult=stock.symbol+" · "+side+" · ₹"+String.format(Locale.US,"%.0f",k)+"\nSpot ₹"+money(researchSpot)+" · Premium ₹"+money(premium)+" · "+action.selectedItem+
-       "\nUnderlying trend · "+(context?.trendLabel?:"Unavailable")+"\nChart pattern · "+(context?.patternName?:"Unavailable")+" · "+(context?.patternDirection?:"No direction")+
-       "\nAligned strategy evidence · "+(if(aligned.isEmpty())"None" else aligned.joinToString("; "){it.name+" ("+it.score+"/100)"})+
-       "\nExpiry breakeven · "+be+"\nMaximum expiry profit · "+money(best)+" · Maximum expiry loss · "+money(worst)+
-       "\n\nThis is a current-context assessment, not a calibrated probability. Historical hit rate for this exact setup is not yet calculated."
-      researchPlan="TRADE PLAN · "+stock.symbol+" "+side+" "+k+"\nAction · "+action.selectedItem+" · Lots · "+count+" · Style · "+style.selectedItem+
-       "\nReference premium · ₹"+money(premium)+" · Spot · ₹"+money(researchSpot)+"\nTarget · "+(target.text.toString().toDoubleOrNull()?.let{money(it)}?:"Not set")+
-       "\nStop · "+(stop.text.toString().toDoubleOrNull()?.let{money(it)}?:"Not set")+"\nExpiry breakeven · "+be+
-       "\nMaximum expiry profit/loss · "+money(best)+" / "+money(worst)+"\n\nReview liquidity and bid-ask spread. Define invalidation before entry. Paper-test the setup; no live order is placed."
-      researchTab=2;render("Options Research Lab")
-     })
-     if(researchResult.isNotBlank())card("ANALYSIS RESULT",researchResult)
-     card("HOW TO READ THIS","Strategy scores are evidence rankings, not probabilities. If trend, chart pattern and option flow conflict, treat that as a warning rather than forcing a trade.")
+     card("HISTORICAL PERFORMANCE","Review actual expired-contract candles across up to 12 completed expiries.")
+     content.addView(btn("Run 12-expiry historical validation  ›",true){runOptionsHistoricalReview(stock,researchSpot)})
+     card("WHAT IT MEASURES","Expiry-wise holdout performance, premium behaviour, target/stop outcomes and replayed strategy structures where data is available.")
+     card("DATA LIMIT","This is not yet a calibrated comparable-setup probability model. Historical intraday OI/IV snapshots are not available for every decision point.")
     }
     else->{
-     card("TRADE PLAN",researchPlan.ifBlank{"Select a contract in Analyse and run the current setup assessment. The plan will appear here."})
-     content.addView(btn("Open paper trading portfolio",true){render("Paper Trading")})
+     val selected=researchSelected
+      if(selected==null){
+       card("NO OPPORTUNITY SELECTED","Return to Opportunities and select one of the automatically generated candidates.")
+      }else{
+       val s=selected.strategy
+       val (maxProfit,maxLoss)=OptionsIntelligenceEngine.expiryExtrema(s)
+       val be=OptionsIntelligenceEngine.breakevens(s)
+       card("SELECTED OPPORTUNITY",selected.name+" · "+selected.bias+" · Evidence rank "+selected.score+"/100")
+       card("AUTOMATIC TRADE STRUCTURE",OptionsIntelligenceEngine.describe(s,researchSpot))
+       card("RISK & REWARD","Maximum expiry profit · "+money(maxProfit)+
+        "\nMaximum expiry loss · "+money(maxLoss)+
+        "\nBreakeven(s) · "+(if(be.isEmpty())"Not available" else be.joinToString(" / "){money(it)})+
+        "\nLots · "+researchLots+" (one lot per leg by default)")
+       val lotInput=EditText(this).apply{
+        hint="Lots";inputType=InputType.TYPE_CLASS_NUMBER;setText(researchLots.toString());setTextColor(ink())
+       }
+       content.addView(lotInput)
+       content.addView(btn("Update lot quantity",false){
+        researchLots=(lotInput.text.toString().toIntOrNull()?:1).coerceIn(1,100)
+        val scaled=OptionsStrategy(s.name,s.legs.map{it.copy(lots=researchLots)},s.spot)
+        researchSelected=selected.copy(strategy=scaled)
+        render("Options Research Lab")
+       })
+       card("AUTOMATIC TRADE PLAN",
+        "Entry references use live ask for BUY legs and bid for SELL legs where available, with LTP fallback. The payoff and breakeven are calculated from the selected legs."+
+        "\n\n"+selected.rationale+
+        "\n\nRisk note · "+selected.riskNote+
+        "\n\nNo manual target/stop is requested. A statistically optimised target/stop will only be shown after comparable historical setups have been validated out of sample. Until then, use the exact expiry payoff and breakeven as the risk framework.")
+       content.addView(btn("Open paper trading portfolio  ›",true){render("Paper Trading")})
+      }
     }
    }
   }
