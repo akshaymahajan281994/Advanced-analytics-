@@ -76,7 +76,7 @@ object HistoricalStrategyResearchEngine {
   val wins=trades.filter{it.pnl>0};val losses=trades.filter{it.pnl<0}
   val gw=wins.sumOf{it.pnl};val gl=abs(losses.sumOf{it.pnl})
   val pf=if(gl>0)gw/gl else if(gw>0)Double.POSITIVE_INFINITY else 0.0
-  return Triple(n,trades.map{it.pnl}.average(),pf)
+  return Triple(n,trades.map{it.returnOnRiskPct}.average(),pf)
  }
  private fun fullMetrics(trades:List<HistoricalOptionsReplayEngine.ReplayTrade>):List<Double>{
   val base=metrics(trades);val wins=trades.count{it.pnl>0};val losses=trades.count{it.pnl<0}
