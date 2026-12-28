@@ -208,31 +208,75 @@ data class OptionsRecommendation(
   }.sortedByDescending{it.score}
  }
  fun backtest(candles:List<OptionCandle>,interval:String,contract:String,expiry:String):String{
-  val bars=candles.sortedBy{it.timestamp}.filter{it.open>0&&it.close>0}
+  val bars=candles.sortedBy{it.timestamp}.filter{it.open>0&&it.close>0&&it.high>0&&it.low>0}
   if(bars.size<60)throw IllegalStateException("At least 60 valid option candles are required; received "+bars.size+".")
   val closes=bars.map{it.close}
-  fun ema(end:Int,n:Int):Double{if(end+1<n)return 0.0;var v=closes[end+1-n];val a=2.0/(n+1);for(i in end+2-n..end)v=a*closes[i]+(1-a)*v;return v}
+  val first=bars.first();val last=bars.last()
+  val highest=bars.maxOf{it.high};val lowest=bars.minOf{it.low}
+  val periodReturn=(last.close/first.open-1.0)*100.0
+  var peak=0.0;var maxDrawdown=0.0
+  closes.forEach{price->peak=max(peak,price);if(peak>0)maxDrawdown=max(maxDrawdown,(peak-price)/peak)}
+  val returns=closes.zipWithNext().mapNotNull{(a,b)->if(a>0&&b>0)b/a-1.0 else null}
+  val mean=returns.average().takeIf{it.isFinite()}?:0.0
+  val barVol=if(returns.size>1)kotlin.math.sqrt(returns.sumOf{(it-mean)*(it-mean)}/(returns.size-1))*100.0 else 0.0
+  val averageVolume=bars.map{it.volume}.filter{it>0}.average().takeIf{it.isFinite()}?:0.0
+  fun ema(end:Int,n:Int):Double{
+   if(end+1<n)return 0.0
+   var value=closes[end+1-n];val alpha=2.0/(n+1)
+   for(i in end+2-n..end)value=alpha*closes[i]+(1-alpha)*value
+   return value
+  }
+  val ema20=ema(bars.lastIndex,20);val ema50=ema(bars.lastIndex,50)
+  val trend=when{last.close>ema20&&ema20>ema50->"Bullish premium structure (close > EMA20 > EMA50)";last.close<ema20&&ema20<ema50->"Bearish premium structure (close < EMA20 < EMA50)";else->"Mixed / sideways premium structure"}
+  val expiryCandle=bars.last().timestamp.startsWith(expiry)
   data class Trade(val pct:Double)
   val trades=mutableListOf<Trade>();var entry:Double?=null;val friction=0.0015
   for(i in 50 until bars.lastIndex){
-   val f=ema(i,20);val s=ema(i,50);val pf=ema(i-1,20);val ps=ema(i-1,50)
-   if(entry==null&&pf<=ps&&f>s)entry=bars[i+1].open*(1+friction)
-   else if(entry!=null&&pf>=ps&&f<s){val exit=bars[i+1].open*(1-friction);trades.add(Trade((exit/entry-1)*100));entry=null}
+   val fast=ema(i,20);val slow=ema(i,50);val previousFast=ema(i-1,20);val previousSlow=ema(i-1,50)
+   if(entry==null&&previousFast<=previousSlow&&fast>slow)entry=bars[i+1].open*(1+friction)
+   else if(entry!=null&&previousFast>=previousSlow&&fast<slow){
+    val exit=bars[i+1].open*(1-friction);trades.add(Trade((exit/entry-1)*100));entry=null
+   }
   }
-  if(entry!=null)trades.add(Trade((bars.last().close*(1-friction)/entry-1)*100))
-  if(trades.isEmpty())throw IllegalStateException("No completed EMA 20/50 crossover trades in the returned option history.")
+  if(entry!=null)trades.add(Trade((last.close*(1-friction)/entry-1)*100))
   fun stats(list:List<Trade>):String{
-   if(list.isEmpty())return "Insufficient out-of-sample trades"
-   val win=list.filter{it.pct>0};val loss=list.filter{it.pct<=0};val gw=win.sumOf{it.pct};val gl=kotlin.math.abs(loss.sumOf{it.pct})
-   val pf=if(gl>0)gw/gl else Double.POSITIVE_INFINITY
-   var eq=1.0;var peak=1.0;var dd=0.0
-   list.forEach{eq*=1+it.pct/100;peak=max(peak,eq);dd=max(dd,(peak-eq)/peak)}
-   return "Trades "+list.size+" · Win rate "+String.format(Locale.US,"%.1f%%",win.size*100.0/list.size)+"\nNet compounded "+String.format(Locale.US,"%+.2f%%",(eq-1)*100)+" · Profit factor "+(if(pf.isInfinite())"∞" else String.format(Locale.US,"%.2f",pf))+" · Max drawdown "+String.format(Locale.US,"%.2f%%",dd*100)
+   if(list.isEmpty())return "No completed crossover trades in this sample."
+   val wins=list.filter{it.pct>0};val losses=list.filter{it.pct<=0}
+   val grossWin=wins.sumOf{it.pct};val grossLoss=kotlin.math.abs(losses.sumOf{it.pct})
+   val factor=if(grossLoss>0)grossWin/grossLoss else Double.POSITIVE_INFINITY
+   var equity=1.0;var highWater=1.0;var drawdown=0.0
+   list.forEach{equity*=1+it.pct/100;highWater=max(highWater,equity);drawdown=max(drawdown,(highWater-equity)/highWater)}
+   return "Trades "+list.size+" · Win rate "+String.format(Locale.US,"%.1f%%",wins.size*100.0/list.size)+
+    "\nNet compounded "+String.format(Locale.US,"%+.2f%%",(equity-1)*100)+" · Profit factor "+
+    (if(factor.isInfinite())"∞" else String.format(Locale.US,"%.2f",factor))+" · Trade drawdown "+String.format(Locale.US,"%.2f%%",drawdown*100)
   }
-  val split=max(1,(trades.size*0.7).toInt());val train=trades.take(split);val test=trades.drop(split)
-  val random=Random(227);val sims=10000;val samples=DoubleArray(sims)
-  repeat(sims){i->var eq=1.0;repeat(trades.size){eq*=1+trades[random.nextInt(trades.size)].pct/100};samples[i]=(eq-1)*100}
-  samples.sort()
-  return "Contract · "+contract+"\nExpiry · "+expiry+" · Interval · "+interval+"\nCandles · "+bars.size+" · "+bars.first().timestamp+" to "+bars.last().timestamp+"\n\nWALK-FORWARD TRAIN (first 70%)\n"+stats(train)+"\n\nOUT-OF-SAMPLE TEST (last 30%)\n"+stats(test)+"\n\nMONTE CARLO · 10,000 bootstrap paths\n5th percentile "+String.format(Locale.US,"%+.2f%%",samples[499])+" · Median "+String.format(Locale.US,"%+.2f%%",samples[5000])+" · 95th percentile "+String.format(Locale.US,"%+.2f%%",samples[9499])+"\n\nLong-option premium only · EMA 20/50 on completed candles · next-candle open execution · estimated 0.15% friction per side. Bootstrap resamples trade returns, not option-price paths. Historical results are not predictive."
+  val trainAndTest=if(trades.isEmpty())"No crossover trades were generated; strategy backtest is not statistically available." else{
+   val split=if(trades.size>=2)(trades.size*0.7).toInt().coerceIn(1,trades.size-1) else trades.size
+   "WALK-FORWARD TRAIN\n"+stats(trades.take(split))+"\n\nOUT-OF-SAMPLE TEST\n"+stats(trades.drop(split))
+  }
+  val monteCarlo=if(trades.size<2)"Monte Carlo skipped: fewer than two completed trades; no meaningful trade-return distribution." else{
+   val random=Random(227);val paths=10000;val samples=DoubleArray(paths)
+   repeat(paths){index->var equity=1.0;repeat(trades.size){equity*=1+trades[random.nextInt(trades.size)].pct/100};samples[index]=(equity-1)*100}
+   samples.sort()
+   "10,000 bootstrap paths · 5th percentile "+String.format(Locale.US,"%+.2f%%",samples[499])+
+    " · Median "+String.format(Locale.US,"%+.2f%%",samples[5000])+" · 95th percentile "+String.format(Locale.US,"%+.2f%%",samples[9499])
+  }
+  return "CONTRACT · "+contract+"\nEXPIRY · "+expiry+" · INTERVAL · "+interval+
+   "\nCANDLES · "+bars.size+" · "+first.timestamp+" to "+last.timestamp+
+   "\n\nHISTORICAL PREMIUM REVIEW (independent of trade signals)"+
+   "\nFirst traded open · ₹"+String.format(Locale.US,"%.2f",first.open)+
+   "\nLast available close · ₹"+String.format(Locale.US,"%.2f",last.close)+
+   "\nPremium change · "+String.format(Locale.US,"%+.2f%%",periodReturn)+
+   "\nObserved premium range · ₹"+String.format(Locale.US,"%.2f",lowest)+"–₹"+String.format(Locale.US,"%.2f",highest)+
+   "\nMaximum peak-to-trough drawdown · "+String.format(Locale.US,"%.2f%%",maxDrawdown*100)+
+   "\nPer-candle return volatility · "+String.format(Locale.US,"%.2f%%",barVol)+
+   "\nAverage reported volume · "+String.format(Locale.US,"%.0f",averageVolume)+
+   "\nLatest premium trend · "+trend+
+   "\nExpiry-day candle present · "+(if(expiryCandle)"Yes" else "No — last available candle is "+last.timestamp)+
+   "\n\nEMA 20/50 CROSSOVER VALIDATION"+
+   "\n"+trainAndTest+"\n\nMONTE CARLO"+
+   "\n"+monteCarlo+
+   "\n\nMethod: actual expired-contract OHLC; long-premium EMA20/50 signals on completed candles; next-candle open execution; estimated 0.15% friction per side. Premium review is descriptive, not a prediction. Last available close is not represented as official exchange settlement."
+ }
  }
 }
