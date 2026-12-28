@@ -4599,6 +4599,8 @@ private fun homeStockSearch(){
        val expiryReports=mutableListOf<String>()
        val oiReports=mutableListOf<String>()
        val validationSamples=linkedMapOf<String,MutableList<Pair<String,List<OptionCandle>>>>()
+       val researchStore=HistoricalResearchStore(this)
+       val multiLegSamples=mutableListOf<HistoricalStrategyResearchEngine.ExpirySample>()
        var totalContracts=0
        var successfulContracts=0
        expiryBatch.forEachIndexed{expiryIndex,pair->
@@ -4641,10 +4643,21 @@ private fun homeStockSearch(){
            try{Thread.sleep(120)}catch(_:InterruptedException){Thread.currentThread().interrupt()}
           }
          }
-         if(underlyingReplay.size>=60&&series.size>=2){
-          val replay=HistoricalOptionsReplayEngine.replay(expiry,label,underlyingReplay,series,1)
-          replayReports.add(HistoricalOptionsReplayEngine.format(replay))
-         }else replayReports.add("EVENT-DRIVEN REPLAY · "+label+" · Insufficient synchronized history. Underlying candles "+underlyingReplay.size+" · contracts "+series.size+".")
+         if(underlyingReplay.size>=100&&series.size>=4){
+          researchStore.saveUnderlying(stock.symbol,expiry,label,underlyingReplay)
+          series.forEach{seriesItem->
+           val meta=contracts.firstOrNull{it.instrumentKey==seriesItem.key}
+           if(meta!=null)researchStore.saveCandles(stock.symbol,expiry,label,meta,seriesItem.candles)
+          }
+          multiLegSamples+=HistoricalStrategyResearchEngine.ExpirySample(expiry,label,underlyingReplay,series)
+          val replay=runCatching{HistoricalOptionsReplayEngine.replay(expiry,label,underlyingReplay,series,1)}.getOrNull()
+          if(replay!=null)replayReports.add(HistoricalOptionsReplayEngine.format(replay))
+           else replayReports.add("EVENT-DRIVEN REPLAY · "+label+" · replay failed validation.")
+          researchStore.saveExpiry(stock.symbol,expiry,label,underlyingReplay.size,series.size,"SAVED","Actual underlying and option OHLC cached locally.")
+         }else{
+          researchStore.saveExpiry(stock.symbol,expiry,label,underlyingReplay.size,series.size,"INCOMPLETE","Insufficient synchronized actual history; excluded from strategy validation.")
+          replayReports.add("EVENT-DRIVEN REPLAY · "+label+" · Insufficient synchronized history. Underlying candles "+underlyingReplay.size+" · contracts "+series.size+".")
+         }
         }
         val call=contracts.filter{it.type=="CE"&&it.strike>0}.minByOrNull{kotlin.math.abs(it.strike-historicalSpot)}
         val put=contracts.filter{it.type=="PE"&&it.strike>0}.minByOrNull{kotlin.math.abs(it.strike-historicalSpot)}
@@ -4699,6 +4712,10 @@ private fun homeStockSearch(){
        }
        researchEvidence.clear()
        researchEvidence.putAll(validationSamples.mapValues{(_,samples)->HistoricalStrategyValidator.comparableEvidence(samples)})
+       val multiLegReport=HistoricalStrategyResearchEngine.validate(multiLegSamples)
+       researchStore.saveEvidence(stock.symbol,multiLegReport.evidence)
+       val savedExpiries=researchStore.savedExpiryCount(stock.symbol)
+       val savedCandles=researchStore.savedCandleCount(stock.symbol)
        val validationReport=validationSamples.entries.joinToString("\n\n"){(label,samples)->
         label+"\n"+HistoricalStrategyValidator.analyseAcrossExpiries(samples)
        }
@@ -4706,7 +4723,10 @@ private fun homeStockSearch(){
        val report="SYSTEM-GENERATED 12-EXPIRY HISTORICAL OPTIONS REVIEW\nUnderlying · "+stock.symbol+
         "\nCompleted expiries discovered · "+expiryBatch.size+" / 12 · Contracts discovered · "+totalContracts+
         "\nCE/PE contracts analysed · "+successfulContracts+
-        "\n\n"+(if(validationReport.isBlank())"No validation samples were available." else validationReport)+
+        "\n\n"+(if(validationReport.isBlank())"No single-premium benchmark samples were available." else validationReport)+
+        "\n\n"+HistoricalStrategyResearchEngine.format(multiLegReport)+
+        "\n\nLOCAL RESEARCH STORE\nSaved expiries · "+savedExpiries+" · Actual option candles · "+savedCandles+
+        "\nData is retained on this device for future analysis."+
         "\n\nEXPIRY-WISE SUMMARY\n"+expiryReports.joinToString("\n\n")+
         "\n\nHISTORICAL OI SNAPSHOTS\n"+oiReports.joinToString("\n")+
         "\n\nMETHOD\nActual expired-option OHLC. Each expiry uses historical spot for strike selection. Intraday and positional results are separate. Holdout metrics are chronological; historical OI/IV gaps are not fabricated. Daily Greeks are model-reconstructed, not exchange snapshots."
