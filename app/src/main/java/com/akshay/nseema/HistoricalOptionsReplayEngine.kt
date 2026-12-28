@@ -1,0 +1,181 @@
+package com.akshay.nseema
+
+import java.time.LocalDate
+import java.time.temporal.ChronoUnit
+import java.util.Locale
+import kotlin.math.abs
+import kotlin.math.max
+import kotlin.math.min
+
+/**
+ * Event-driven historical replay over synchronized underlying and expired-option OHLC.
+ * Premiums are always read from actual expired-contract candles. No synthetic chain rows,
+ * historical bid/ask, or invented OI are created.
+ */
+object HistoricalOptionsReplayEngine {
+    data class ContractSeries(val key:String,val right:String,val strike:Double,val lotSize:Int,val candles:List<OptionCandle>)
+    data class LegFill(val right:String,val action:String,val strike:Double,val entry:Double,val exit:Double,val quantity:Int)
+    data class ReplayTrade(
+        val expiry:String,val timeframe:String,val strategy:String,val signal:String,
+        val entryTime:String,val exitTime:String,val entrySpot:Double,val exitSpot:Double,
+        val legs:List<LegFill>,val pnl:Double,val returnOnRiskPct:Double,val exitReason:String
+    )
+    data class Summary(
+        val expiry:String,val timeframe:String,val trades:List<ReplayTrade>,
+        val totalPnl:Double,val winRate:Double,val profitFactor:Double,val maxDrawdown:Double,
+        val strategyBreakdown:Map<String,Pair<Int,Double>>,val coverageNote:String
+    )
+    private data class Quote(val open:Double,val high:Double,val low:Double,val close:Double)
+    private data class PositionLeg(val right:String,val action:String,val strike:Double,val entry:Double,val quantity:Int,val lotSize:Int)
+    private data class Position(val name:String,val signal:String,val entryIndex:Int,val entrySpot:Double,val legs:List<PositionLeg>,val maxLoss:Double)
+
+    private fun ema(values:List<Double>,end:Int,period:Int):Double {
+        if(end+1<period)return Double.NaN
+        var value=values[end+1-period]
+        val alpha=2.0/(period+1.0)
+        for(i in end+2-period..end)value=alpha*values[i]+(1-alpha)*value
+        return value
+    }
+    private fun valid(c:OptionCandle)=c.open>0&&c.high>=c.low&&c.high>=max(c.open,c.close)&&c.low<=min(c.open,c.close)&&c.close>0
+    private fun quote(series:ContractSeries,time:String):Quote? {
+        val c=series.candles.firstOrNull{it.timestamp==time}?:return null
+        if(!valid(c))return null
+        return Quote(c.open,c.high,c.low,c.close)
+    }
+    private fun intrinsic(right:String,spot:Double,strike:Double)=if(right=="CE")max(0.0,spot-strike) else max(0.0,strike-spot)
+    private fun pnl(legs:List<PositionLeg>,marks:Map<String,Double>):Double=legs.sumOf{leg->
+        val mark=marks[leg.right+":"+leg.strike]?:leg.entry
+        (if(leg.action=="BUY")1.0 else -1.0)*(mark-leg.entry)*leg.quantity*leg.lotSize
+    }
+    private fun expiryPayoff(legs:List<PositionLeg>,spot:Double):Double=legs.sumOf{leg->
+        (if(leg.action=="BUY")1.0 else -1.0)*(intrinsic(leg.right,spot,leg.strike)-leg.entry)*leg.quantity*leg.lotSize
+    }
+
+    /**
+     * Replays directional cross events and evaluates all supported structures on
+     * the same timestamp using actual synchronized contract premiums.
+     * Stops/targets are measured against defined max risk; intrabar stop wins ties.
+     */
+    fun replay(
+        expiry:String,
+        timeframe:String,
+        underlyingInput:List<OptionCandle>,
+        contractInput:List<ContractSeries>,
+        quantityLots:Int=1,
+        targetRiskMultiple:Double=1.0,
+        stopRiskMultiple:Double=0.6,
+        maxHoldBars:Int=12
+    ):Summary {
+        require(quantityLots in 1..100)
+        require(targetRiskMultiple>0&&stopRiskMultiple>0&&maxHoldBars>0)
+        val underlying=underlyingInput.filter(::valid).sortedBy{it.timestamp}
+        val contracts=contractInput.filter{it.strike>0&&it.lotSize>0}.associateBy{it.right.uppercase(Locale.US)+":"+it.strike}
+        val byTime=contracts.values.flatMap{it.candles}.filter(::valid).groupBy{it.timestamp}
+        val spotByTime=underlying.associate{it.timestamp to it.close}
+        val spot=underlying.map{it.close}
+        val completed=mutableListOf<ReplayTrade>()
+        var open=mutableListOf<Position>()
+        var equity=0.0;var peak=0.0;var maxDd=0.0
+        val breakdown=linkedMapOf<String,Pair<Int,Double>>()
+        fun markAt(time:String):Map<String,Double> = contracts.mapNotNull{(key,series)->
+            quote(series,time)?.close?.let{key to it}
+        }.toMap()
+        fun closePosition(position:Position,index:Int,reason:String,marks:Map<String,Double>,spotClose:Double){
+            val gross=pnl(position.legs,marks)
+            val exitLegs=position.legs.map{leg->LegFill(leg.right,leg.action,leg.strike,leg.entry,marks[leg.right+":"+leg.strike]?:leg.entry,leg.quantity)}
+            val friction=position.legs.sumOf{it.entry*it.quantity*it.lotSize}*0.0015*2.0
+            val net=gross-friction
+            val risk=position.maxLoss.coerceAtLeast(1.0)
+            val trade=ReplayTrade(expiry,timeframe,position.name,position.signal,underlying[position.entryIndex].timestamp,
+                underlying[index].timestamp,position.entrySpot,spotClose,exitLegs,net,net/risk*100.0,reason)
+            completed+=trade
+            equity+=net;peak=max(peak,equity);maxDd=max(maxDd,peak-equity)
+            val old=breakdown[position.name]?: (0 to 0.0)
+            breakdown[position.name]=(old.first+1) to (old.second+net)
+        }
+        fun makeLeg(right:String,action:String,strike:Double,time:String):PositionLeg? {
+            val series=contracts[right+":"+strike]?:return null
+            val price=quote(series,time)?.close?.takeIf{it>0}?:return null
+            return PositionLeg(right,action,strike,price,quantityLots,series.lotSize)
+        }
+        for(i in 51 until underlying.lastIndex){
+            val bar=underlying[i];val time=bar.timestamp
+            val marks=markAt(time)
+            val stillOpen=mutableListOf<Position>()
+            open.forEach{position->
+                val entryDebit=position.legs.sumOf{it.entry*it.quantity*it.lotSize}
+                val current=pnl(position.legs,marks)
+                val riskReturn=if(position.maxLoss>0)current/position.maxLoss else 0.0
+                val age=i-position.entryIndex
+                val stopTouched=position.legs.any{leg->
+                    val q=quote(contracts[leg.right+":"+leg.strike]?:return@any false,time)?:return@any false
+                    if(leg.action=="BUY")q.low<=leg.entry-position.maxLoss.coerceAtLeast(1.0)/(position.legs.size*leg.quantity*leg.lotSize)
+                    else q.high>=leg.entry+position.maxLoss.coerceAtLeast(1.0)/(position.legs.size*leg.quantity*leg.lotSize)
+                }
+                val targetTouched=riskReturn>=targetRiskMultiple
+                val reason=when{stopTouched->"STOP (conservative leg-level OHLC)";targetTouched->"TARGET";age>=maxHoldBars->"TIME EXIT";i==underlying.lastIndex-1->"END OF SAMPLE";else->null}
+                if(reason==null)stillOpen+=position else closePosition(position,i,reason,marks,bar.close)
+            }
+            open=stillOpen
+            val prevFast=ema(spot,i-1,20);val prevSlow=ema(spot,i-1,50)
+            val fast=ema(spot,i,20);val slow=ema(spot,i,50)
+            val signal=when{
+                prevFast<=prevSlow&&fast>slow->"BULLISH"
+                prevFast>=prevSlow&&fast<slow->"BEARISH"
+                else->null
+            }?:continue
+            val strikes=contracts.values.map{it.strike}.distinct().sorted()
+            val atm=strikes.minByOrNull{abs(it-bar.close)}?:continue
+            val atmIndex=strikes.indexOf(atm)
+            val lower=strikes.getOrNull(atmIndex-1);val upper=strikes.getOrNull(atmIndex+1)
+            val lower2=strikes.getOrNull(atmIndex-2);val upper2=strikes.getOrNull(atmIndex+2)
+            val candidates=mutableListOf<Pair<String,List<PositionLeg>>>()
+            fun add(name:String,vararg legs:PositionLeg?){if(legs.all{it!=null})candidates+=name to legs.filterNotNull()}
+            if(signal=="BULLISH"){
+                add("Long Call",makeLeg("CE","BUY",atm,time))
+                if(upper!=null)add("Bull Call Spread",makeLeg("CE","BUY",atm,time),makeLeg("CE","SELL",upper,time))
+            }else{
+                add("Long Put",makeLeg("PE","BUY",atm,time))
+                if(lower!=null)add("Bear Put Spread",makeLeg("PE","BUY",atm,time),makeLeg("PE","SELL",lower,time))
+            }
+            add("Long Straddle",makeLeg("CE","BUY",atm,time),makeLeg("PE","BUY",atm,time))
+            if(lower!=null&&upper!=null)add("Long Strangle",makeLeg("PE","BUY",lower,time),makeLeg("CE","BUY",upper,time))
+            if(lower!=null&&upper!=null&&lower2!=null&&upper2!=null)
+                add("Iron Condor",makeLeg("PE","BUY",lower2,time),makeLeg("PE","SELL",lower,time),makeLeg("CE","SELL",upper,time),makeLeg("CE","BUY",upper2,time))
+            candidates.forEach{(name,legs)->
+                val debit=legs.filter{it.action=="BUY"}.sumOf{it.entry*it.quantity*it.lotSize}
+                val credit=legs.filter{it.action=="SELL"}.sumOf{it.entry*it.quantity*it.lotSize}
+                val width=(legs.map{it.strike}.maxOrNull()?:atm)-(legs.map{it.strike}.minOrNull()?:atm)
+                val maxLoss=when(name){
+                    "Bull Call Spread","Bear Put Spread"->max(1.0,debit-credit+width*0.0)
+                    "Iron Condor"->max(1.0,width*legs.first().lotSize*quantityLots-(credit-debit))
+                    else->max(1.0,debit-credit)
+                }
+                open+=Position(name,signal,i,bar.close,legs,maxLoss)
+            }
+        }
+        if(underlying.isNotEmpty()){
+            val last=underlying.last()
+            val marks=markAt(last.timestamp)
+            open.toList().forEach{closePosition(it,underlying.lastIndex,"END OF SAMPLE",marks,last.close)}
+        }
+        val wins=completed.filter{it.pnl>0};val losses=completed.filter{it.pnl<0}
+        val grossWin=wins.sumOf{it.pnl};val grossLoss=abs(losses.sumOf{it.pnl})
+        val pf=if(grossLoss>0)grossWin/grossLoss else if(grossWin>0)Double.POSITIVE_INFINITY else 0.0
+        val net=completed.sumOf{it.pnl}
+        val coverage=if(completed.isEmpty())"No complete synchronized signal/contract observations; no performance conclusion."
+            else "Actual option candle coverage: "+contracts.size+" contracts · "+byTime.size+" timestamps with option observations. Strategy signals use completed underlying EMA20/50 cross events; OI/IV/Greeks are not backfilled."
+        return Summary(expiry,timeframe,completed,net,if(completed.isEmpty())0.0 else wins.size*100.0/completed.size,pf,maxDd,breakdown,coverage)
+    }
+
+    fun format(summary:Summary):String {
+        fun f(v:Double)=String.format(Locale.US,"%.2f",v)
+        val lines=summary.strategyBreakdown.entries.joinToString("\n"){it.key+" · "+it.value.first+" trades · "+(if(it.value.second>=0)"+" else "")+"₹"+f(it.value.second)}
+        return "EVENT-DRIVEN MULTI-LEG REPLAY · "+summary.timeframe+" · "+summary.expiry+
+            "\nTrades · "+summary.trades.size+" · Win rate · "+f(summary.winRate)+"% · Net P&L · ₹"+f(summary.totalPnl)+
+            "\nProfit factor · "+(if(summary.profitFactor.isInfinite())"∞" else f(summary.profitFactor))+" · Max drawdown · ₹"+f(summary.maxDrawdown)+
+            "\n\nSTRATEGY BREAKDOWN\n"+(lines.ifBlank{"No strategies generated"})+
+            "\n\n"+summary.coverageNote+
+            "\n\nMethod · actual synchronized expired-option OHLC; entry at signal candle close; leg marks use actual closes; estimated 0.15% friction per side. This is a rules-based replay of strategy structures, not a replay of historical live option-chain recommendations. Historical OI snapshots and reconstructed Greeks are not treated as intraday inputs."
+    }
+}
