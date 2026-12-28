@@ -119,8 +119,8 @@ data class OptionsRecommendation(
   if(rows.isEmpty())return emptyList()
   val near=rows.filter{abs(it.strike-spot)<=max(spot*0.05,1.0)}
   if(near.isEmpty())return emptyList()
-  val callOi=near.sumOf{it.call.oi};val putOi=near.sumOf{it.put.oi}
-  val pcr=if(callOi>0)putOi/callOi else 1.0
+  val callOi=rows.sumOf{it.call.oi};val putOi=rows.sumOf{it.put.oi}
+  val pcr=if(callOi>0)putOi/callOi else 0.0
   var callWriting=0.0;var putWriting=0.0;var callUnwind=0.0;var putUnwind=0.0
   var bullishFlow=0.0;var bearishFlow=0.0;var flowCoverage=0
   near.forEach{r->
@@ -157,7 +157,12 @@ data class OptionsRecommendation(
   val availableWeight=factors.sumOf{it.first}
   if(availableWeight==0)return emptyList()
   val directionalScore=factors.sumOf{it.first*it.second!!}/availableWeight
-  val bias=when{directionalScore>=58.0->"Bullish";directionalScore<=42.0->"Bearish";else->"Neutral / mixed"}
+  val chainBias=when{chainScore>=58.0->"Bullish";chainScore<=42.0->"Bearish";else->"Neutral"}
+  val technicalBias=when{technicalScore==null->"Unavailable";technicalScore>=58.0->"Bullish";technicalScore<=42.0->"Bearish";else->"Neutral"}
+  val patternBias=context?.patternDirection?.lowercase(Locale.US)?.let{when(it){"bullish"->"Bullish";"bearish"->"Bearish";else->"Neutral"}}?:"Unavailable"
+  val directionalVotes=listOf(chainBias,technicalBias,patternBias).filter{it=="Bullish"||it=="Bearish"}.distinct()
+  val hasConflict=directionalVotes.size>1
+  val bias=when{hasConflict->"Neutral / conflicting signals";directionalScore>=58.0->"Bullish";directionalScore<=42.0->"Bearish";else->"Neutral / mixed"}
   val picks=when(bias){
    "Bullish"->listOf("Bull Call Spread" to "Bullish alignment across option positioning and available underlying trend/pattern evidence.","Long Call" to "Higher-conviction directional alternative; the full premium paid is at risk.")
    "Bearish"->listOf("Bear Put Spread" to "Bearish alignment across option positioning and available underlying trend/pattern evidence.","Long Put" to "Directional bearish alternative; the full premium paid is at risk.")
@@ -200,7 +205,7 @@ data class OptionsRecommendation(
     if(momentumScore!=null)append(" · momentum ").append(String.format(Locale.US,"%.0f",momentumScore)).append("/100")
     if(context?.patternName!=null)append(" · chart pattern ").append(context.patternName).append(" (").append(context.patternStatus).append(", quality ").append(context.patternQuality?:0).append("/100)")
    }
-   val rationale=why+" PCR "+String.format(Locale.US,"%.2f",pcr)+
+   val rationale=(if(hasConflict)"Conflicting evidence: "+directionalVotes.joinToString(" vs ")+" across option flow, underlying trend and chart pattern. Treat this as a mixed setup; directional conviction is withheld. " else why+" ")+ "Full-chain PCR "+String.format(Locale.US,"%.2f",pcr)+" · Option-flow bias "+chainBias+
     (context?.let{" · Underlying "+it.trendLabel+(it.rsi14?.let{" · RSI "+String.format(Locale.US,"%.1f",it)}?:"")+(it.adx14?.let{" · ADX "+String.format(Locale.US,"%.1f",it)}?:"")}?: " · Underlying technical context unavailable")+
     (context?.patternName?.let{" · Pattern: "+it+" "+(context.patternDirection?: "")+" "+(context.patternStatus?: "")}?: " · No fresh chart-pattern signal available")
    val risk="Score ranks evidence, not probability. SELL legs use bid and BUY legs use ask where available; missing quotes fall back to LTP. Slippage, taxes and exchange margin are not modelled."
