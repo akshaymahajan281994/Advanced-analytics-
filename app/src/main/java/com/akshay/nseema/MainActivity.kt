@@ -4468,71 +4468,89 @@ private fun homeStockSearch(){
    if(token.isNullOrBlank()){toast("Connect Upstox before historical options analysis.");return}
    val info=LinearLayout(this).apply{
     orientation=1;setPadding(dp(14),dp(8),dp(14),dp(4))
-    addView(txt("AUTOMATIC EXPIRY DISCOVERY",10f,accent,true))
-    addView(txt("The system locates the latest completed expiry with available Upstox expired-contract data, selects the nearest available call and put strikes, then tests intraday and positional premium history. No date, side or strike selection is required.",11f,muted()))
-    addView(txt("Actual expired-contract OHLC only · no synthetic premiums · Upstox Plus API access may be required.",10f,muted()).apply{setPadding(0,dp(8),0,0)})
+    addView(txt("12-EXPIRY HISTORICAL VALIDATION",10f,accent,true))
+    addView(txt("Automatically discovers up to 12 completed monthly expiries. For each expiry it selects CE and PE contracts using historical underlying prices, then tests actual option candles separately for intraday and positional strategies. Results include expiry-wise performance and pooled out-of-sample validation.",11f,muted()))
+    addView(txt("Actual expired-contract OHLC only · no synthetic premiums · Upstox expired-history entitlement may be required. Missing expiry data is skipped and reported.",10f,muted()).apply{setPadding(0,dp(8),0,0)})
    }
-   themedDialog().setTitle(stock.symbol+" · Automatic Historical Analysis").setView(info)
-    .setPositiveButton("Analyse latest expiry"){_,_->
-     val progress=android.app.ProgressDialog(this).apply{setMessage("Finding latest completed expiry…");setCancelable(false);show()}
-     thread(name="Options-Auto-Historical-Analysis"){
+   themedDialog().setTitle(stock.symbol+" · 12-Expiry Historical Analysis").setView(info)
+    .setPositiveButton("Analyse 12 expiries"){_,_->
+     val progress=android.app.ProgressDialog(this).apply{setMessage("Discovering completed expiries and downloading actual option history…");setCancelable(false);show()}
+     thread(name="Options-12-Expiry-Historical-Analysis"){
       try{
        val reference=LocalDate.now(java.time.ZoneId.of("Asia/Kolkata"))
-       val (expiry,contracts)=ExpiredOptionsRepository.findLatestAvailableExpiry(token,stock.underlyingKey,reference)
-       val fromDate=LocalDate.parse(expiry).minusDays(45).toString()
-       val underlyingBars=ExpiredOptionsRepository.fetchUnderlyingCandles(token,stock.underlyingKey,"day",expiry,fromDate)
-       val historicalReference=underlyingBars.firstOrNull{it.close>0}
-        ?:throw IllegalStateException("Historical underlying candles are unavailable for "+fromDate+" to "+expiry+". The system will not select strikes using today's spot.")
-       val expiryDate=LocalDate.parse(expiry)
-       val historicalOiSnapshots=listOf(30L,10L,1L).mapNotNull{daysBack->
-        ExpiredOptionsRepository.fetchLatestHistoricalOi(token,stock.underlyingKey,expiry,expiryDate.minusDays(daysBack))
-       }.distinctBy{it.date}.sortedBy{it.date}
-       val referenceOi=historicalOiSnapshots.minByOrNull{kotlin.math.abs(java.time.temporal.ChronoUnit.DAYS.between(LocalDate.parse(it.date),expiryDate.minusDays(30)).toDouble())}
-       val historicalSpot=referenceOi?.spotClose?.takeIf{it>0}?:historicalReference.close
-       val referenceDate=referenceOi?.date?:historicalReference.timestamp.take(10)
-       val call=contracts.filter{it.type=="CE"&&it.strike>0}.minByOrNull{kotlin.math.abs(it.strike-historicalSpot)}
-       val put=contracts.filter{it.type=="PE"&&it.strike>0}.minByOrNull{kotlin.math.abs(it.strike-historicalSpot)}
-       if(call==null&&put==null)throw IllegalStateException("Expired contracts were found, but no CE/PE contracts had valid strikes.")
-       val sections=mutableListOf<String>()
-       listOfNotNull(call,put).forEach{contract->
-        val side=if(contract.type=="CE")"CALL" else "PUT"
-        var analysed=false
-        for((interval,label) in listOf("30minute" to "INTRADAY","day" to "POSITIONAL")){
-         try{
-          val bars=ExpiredOptionsRepository.fetchExpiredCandles(token,contract.instrumentKey,interval,expiry,fromDate)
-          if(bars.size>=2){
-           val report=OptionsIntelligenceEngine.backtest(bars,interval,contract.tradingSymbol,expiry)
-           val reconstructed=if(interval=="day"){
-            val points=HistoricalOptionAnalytics.reconstruct(bars,underlyingBars,contract.strike,contract.type,expiry)
-            "\n\n"+HistoricalOptionAnalytics.summary(points)
-           }else "\n\nHistorical IV / Greeks · Daily model reconstruction is shown in the positional section; intraday IV is not fabricated."
-           sections.add("$side · $label\nStrike ₹"+String.format(Locale.US,"%.0f",contract.strike)+
-            " · Lot size "+contract.lotSize+" · "+bars.size+" actual candles\n"+report+reconstructed)
-           analysed=true
-          }else sections.add("$side · $label\n"+contract.tradingSymbol+" · Only "+bars.size+" valid actual candles; insufficient for a historical review.")
-         }catch(e:Exception){
-          sections.add("$side · $label\n"+contract.tradingSymbol+" · Data unavailable: "+(e.message?:e.javaClass.simpleName))
+       val expiryBatch=ExpiredOptionsRepository.findLatestAvailableExpiries(token,stock.underlyingKey,reference,12)
+       val expiryReports=mutableListOf<String>()
+       val oiReports=mutableListOf<String>()
+       val validationSamples=linkedMapOf<String,MutableList<Pair<String,List<OptionCandle>>>>()
+       var totalContracts=0
+       var successfulContracts=0
+       expiryBatch.forEach{(expiry,contracts)->
+        totalContracts+=contracts.size
+        val expiryDate=LocalDate.parse(expiry)
+        val fromDate=expiryDate.minusDays(90).toString()
+        val underlyingBars=try{ExpiredOptionsRepository.fetchUnderlyingCandles(token,stock.underlyingKey,"day",expiry,fromDate)}catch(e:Exception){emptyList()}
+        val historicalReference=underlyingBars.lastOrNull{it.close>0}
+        if(historicalReference==null){
+         expiryReports.add("EXPIRY · "+expiry+"\nSkipped · historical underlying candles unavailable; no strike was selected using today's spot.")
+         return@forEach
+        }
+        val historicalOiSnapshots=listOf(30L,10L,1L).mapNotNull{daysBack->
+         ExpiredOptionsRepository.fetchLatestHistoricalOi(token,stock.underlyingKey,expiry,expiryDate.minusDays(daysBack))
+        }.distinctBy{it.date}.sortedBy{it.date}
+        val referenceOi=historicalOiSnapshots.minByOrNull{kotlin.math.abs(java.time.temporal.ChronoUnit.DAYS.between(LocalDate.parse(it.date),expiryDate.minusDays(30)).toDouble())}
+        val historicalSpot=referenceOi?.spotClose?.takeIf{it>0}?:historicalReference.close
+        val referenceDate=referenceOi?.date?:historicalReference.timestamp.take(10)
+        val call=contracts.filter{it.type=="CE"&&it.strike>0}.minByOrNull{kotlin.math.abs(it.strike-historicalSpot)}
+        val put=contracts.filter{it.type=="PE"&&it.strike>0}.minByOrNull{kotlin.math.abs(it.strike-historicalSpot)}
+        val contractReports=mutableListOf<String>()
+        listOfNotNull(call,put).forEach{contract->
+         successfulContracts++
+         val side=if(contract.type=="CE")"CALL" else "PUT"
+         var usable=false
+         for((interval,label) in listOf("30minute" to "INTRADAY","day" to "POSITIONAL")){
+          try{
+           val bars=ExpiredOptionsRepository.fetchExpiredCandles(token,contract.instrumentKey,interval,expiry,fromDate)
+           if(bars.size>=2){
+            validationSamples.getOrPut(side+" · "+label){mutableListOf()}.add(expiry to bars)
+            val report=OptionsIntelligenceEngine.backtest(bars,interval,contract.tradingSymbol,expiry)
+            val reconstructed=if(interval=="day"){
+             val points=HistoricalOptionAnalytics.reconstruct(bars,underlyingBars,contract.strike,contract.type,expiry)
+             "\n"+HistoricalOptionAnalytics.summary(points)
+            }else "\nHistorical IV/Greeks are not fabricated for intraday candles."
+            contractReports.add("$side · $label\n"+contract.tradingSymbol+" · Strike ₹"+String.format(Locale.US,"%.0f",contract.strike)+
+             " · Lot "+contract.lotSize+" · "+bars.size+" actual candles\n"+report+reconstructed)
+            usable=true
+           }else contractReports.add("$side · $label\n"+contract.tradingSymbol+" · Only "+bars.size+" valid candles; insufficient.")
+          }catch(e:Exception){
+           contractReports.add("$side · $label\n"+contract.tradingSymbol+" · Data unavailable: "+(e.message?:e.javaClass.simpleName))
+          }
          }
+         if(!usable)contractReports.add("$side · "+contract.tradingSymbol+" · No usable historical premium candles.")
         }
-        if(!analysed)sections.add("$side · "+contract.tradingSymbol+"\nNo usable historical premium candles were returned.")
+        val oiReport=if(historicalOiSnapshots.isEmpty())"Historical strike-wise OI snapshots unavailable for this expiry."
+         else historicalOiSnapshots.joinToString("\n"){snapshot->
+          val pcr=if(snapshot.totalCalls>0)snapshot.totalPuts/snapshot.totalCalls else 0.0
+          val callWall=snapshot.strikes.maxByOrNull{it.callOi}
+          val putWall=snapshot.strikes.maxByOrNull{it.putOi}
+          snapshot.date+" · Spot ₹"+money(snapshot.spotClose)+" · PCR "+String.format(Locale.US,"%.2f",pcr)+
+           " · CE wall ₹"+(callWall?.strike?.let{String.format(Locale.US,"%.0f",it)}?:"—")+
+           " · PE wall ₹"+(putWall?.strike?.let{String.format(Locale.US,"%.0f",it)}?:"—")
+         }
+        oiReports.add("EXPIRY "+expiry+"\n"+oiReport)
+        expiryReports.add("EXPIRY · "+expiry+"\nContracts · "+contracts.size+" · Historical reference · "+referenceDate+
+         " · Spot ₹"+money(historicalSpot)+"\n"+(if(contractReports.isEmpty())"No CE/PE contracts available." else contractReports.joinToString("\n\n")))
        }
-       val oiReport=if(historicalOiSnapshots.isEmpty())"Historical strike-wise OI snapshots · Unavailable from the Upstox OI endpoint for sampled dates."
-        else "HISTORICAL STRIKE-WISE OPEN INTEREST\n"+historicalOiSnapshots.joinToString("\n\n"){snapshot->
-         val pcr=if(snapshot.totalCalls>0)snapshot.totalPuts/snapshot.totalCalls else 0.0
-         val callWall=snapshot.strikes.maxByOrNull{it.callOi}
-         val putWall=snapshot.strikes.maxByOrNull{it.putOi}
-         snapshot.date+" · Spot close ₹"+money(snapshot.spotClose)+" · PCR "+String.format(Locale.US,"%.2f",pcr)+
-          "\nTotal CE OI "+String.format(Locale.US,"%.0f",snapshot.totalCalls)+" · Total PE OI "+String.format(Locale.US,"%.0f",snapshot.totalPuts)+
-          "\nHighest CE OI strike ₹"+(callWall?.strike?.let{String.format(Locale.US,"%.0f",it)}?:"—")+
-          " · Highest PE OI strike ₹"+(putWall?.strike?.let{String.format(Locale.US,"%.0f",it)}?:"—")
-        }
-       val report="SYSTEM-GENERATED HISTORICAL OPTIONS REVIEW\nUnderlying · "+stock.symbol+
-        "\nSelected completed expiry · "+expiry+"\nContracts discovered · "+contracts.size+
-        "\nHistorical reference date · "+referenceDate+"\nUnderlying spot at reference date · "+money(historicalSpot)+
-        "\nStrike selection · nearest available CE and PE to historical reference spot (not today's spot)"+
-        "\n\n"+oiReport+"\n\n"+sections.joinToString("\n\n────────────────────\n\n")+
-        "\n\nMETHOD NOTE\nThe system selected the expiry and contracts automatically. CE and PE premium histories are analysed independently using actual expired-contract OHLC. EMA20/50 crossover results are a separate premium-trend test, not proof that every multi-leg recommendation would have worked. Strike selection uses the underlying historical close 45 calendar days before expiry, not today's spot. Historical strike-wise OI is retrieved from Upstox date-specific market OI snapshots. Historical IV and Greeks are model-reconstructed from actual daily option and underlying closes using Black–Scholes (6.5% risk-free rate, 0% dividend yield), not exchange-published historical Greeks. No synthetic option prices are used."
-       runOnUiThread{progress.dismiss();if(!isFinishing)themedDialog().setTitle(stock.symbol+" · Historical Review").setMessage(report).setPositiveButton("Close",null).show()}
+       val validationReport=validationSamples.entries.joinToString("\n\n"){(label,samples)->
+        label+"\n"+HistoricalStrategyValidator.analyseAcrossExpiries(samples)
+       }
+       val report="SYSTEM-GENERATED 12-EXPIRY HISTORICAL OPTIONS REVIEW\nUnderlying · "+stock.symbol+
+        "\nCompleted expiries discovered · "+expiryBatch.size+" / 12 · Contracts discovered · "+totalContracts+
+        "\nCE/PE contracts analysed · "+successfulContracts+
+        "\n\n"+(if(validationReport.isBlank())"No validation samples were available." else validationReport)+
+        "\n\nEXPIRY-WISE CONTRACT REVIEW\n"+expiryReports.joinToString("\n\n────────────────────\n\n")+
+        "\n\nHISTORICAL OI SNAPSHOTS\n"+oiReports.joinToString("\n\n")+
+        "\n\nMETHOD NOTE\nFor each expiry, nearest available CE and PE strikes are selected using historical underlying spot around 30 days before expiry, never today's spot. Intraday (30-minute) and positional (daily) results are validated separately. Each expiry has its own chronological 70/30 train/test split; target/stop is selected only on the earlier segment and tested on the later segment. Pooled metrics combine later holdout trades. This validates a single-contract EMA20/50 long-premium rule, not every multi-leg recommendation. Actual expired-contract OHLC only; no synthetic premiums. Daily IV/Greeks are model-reconstructed from actual daily option and underlying closes using Black–Scholes (6.5% risk-free rate, 0% dividend yield), not exchange-published historical snapshots."
+       runOnUiThread{progress.dismiss();if(!isFinishing)themedDialog().setTitle(stock.symbol+" · 12-Expiry Review").setMessage(report).setPositiveButton("Close",null).show()}
       }catch(e:Exception){
        val message=when(e){
         is ExpiredOptionsApiException->when(e.httpStatus){
@@ -4548,6 +4566,7 @@ private fun homeStockSearch(){
      }
     }.setNegativeButton("Cancel",null).show()
   }
+
 
   private fun stockInsightsUniverse(universe:String=insightsUniverse):List<Stock>{
    val map=linkedMapOf<String,Stock>()
