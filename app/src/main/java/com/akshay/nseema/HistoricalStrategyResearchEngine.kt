@@ -50,14 +50,14 @@ object HistoricalStrategyResearchEngine {
   }
   val evidence=aggregates.map{(key,agg)->
    val split=key.indexOf(" · ");val timeframe=key.substring(0,split);val strategy=key.substring(split+3)
-   val m=metrics(agg.trades)
+   val m=fullMetrics(agg.trades)
    val verdict=when{
     agg.expiries<4->"INSUFFICIENT EXPIRY COVERAGE"
     agg.trades.size<20->"LOW SAMPLE · exploratory only"
     m.second<=0.0||m.third<=1.0->"NO DEMONSTRATED EDGE"
     else->"POSITIVE HOLDOUT EVIDENCE · not a forecast"
    }
-   Evidence(strategy,timeframe,agg.expiries,m.first,m.fourth,m.fifth,m.sixth,m.second,m.third,m.seventh,m.eighth,verdict)
+   Evidence(strategy,timeframe,agg.expiries,m[0].toInt(),m[3].toInt(),m[4].toInt(),m[5],m[1],m[2],m[6],m[7],verdict)
   }.sortedWith(compareByDescending<Evidence>{it.expectancy}.thenByDescending{it.profitFactor})
   return Report(evidence,selected,
    "Walk-forward method: within each expiry, strategy selection uses only the first 70% of underlying history and completed replay trades. The selected structure is measured on trades entered in the later 30%. Expiries with fewer than three training trades for every structure or no holdout trades are excluded. Results are multi-leg structure benchmarks, not calibrated probabilities. Execution marks are actual synchronized option OHLC closes with conservative missing-data handling and estimated friction.")
