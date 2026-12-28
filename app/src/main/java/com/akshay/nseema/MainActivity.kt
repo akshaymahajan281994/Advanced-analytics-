@@ -362,7 +362,7 @@ class MainActivity:Activity(){
     card("EMA 200",if(s.ema200Available&&s.e200>0)money(s.e200) else "Not available")
    }
    content.addView(btn("Retry stock details",true){render("Details")})
-  };"Trend Bias"->trendBiasPage();"Patterns"->chartPatternsPage();"Pattern Analysis"->patternAnalysisPage();"Stock Insights"->stockInsightsPage();"F&O"->fnoStocksPage();"F&O Stock"->fnoStockDetailPage();"Logs"->logsPage();"Alerts"->alerts();"Theme"->theme();"ThemePalette"->theme();"Prototype"->prototypeHub();"PrototypePage"->prototypePage()}
+  };"Trend Bias"->trendBiasPage();"Patterns"->chartPatternsPage();"Pattern Analysis"->patternAnalysisPage();"Stock Insights"->stockInsightsPage();"F&O"->fnoStocksPage();"F&O Stock"->fnoStockDetailPage();"Paper Trading"->paperTradingPage();"Logs"->logsPage();"Alerts"->alerts();"Theme"->theme();"ThemePalette"->theme();"Prototype"->prototypeHub();"PrototypePage"->prototypePage()}
   suppressRenderFade=false
  }
  private inner class MarketMoodGaugeView(context:android.content.Context,private val score:Int,private val mood:String,private val bullish:Int,private val bearish:Int,private val neutral:Int):View(context){
@@ -3925,6 +3925,7 @@ private fun homeStockSearch(){
     summary.addView(box,LinearLayout.LayoutParams(0,-2,1f).apply{marginEnd=dp(5)})
    }
    content.addView(summary,LinearLayout.LayoutParams(-1,-2).apply{bottomMargin=dp(8)})
+   content.addView(btn("Paper Trading Portfolio  ›",false){render("Paper Trading")},LinearLayout.LayoutParams(-1,-2).apply{bottomMargin=dp(7)})
    val refresh=btn(if(fnoLoading)"Refreshing F&O universe…" else "↻  Refresh F&O universe",true){
     if(!fnoLoading){
      fnoLoading=true;fnoStatus="Downloading latest NSE instrument master…";render("F&O")
@@ -4024,6 +4025,7 @@ private fun homeStockSearch(){
    val expectedKey=stock.symbol+"|"+fnoSelectedExpiry
    if(fnoChainLoadedFor!=expectedKey&&!fnoChainLoading)loadFnoChain(stock)
    val chain=fnoChainRows
+   PaperTradingRepository.updateMarks(this,stock.symbol,chain)
    val spot=chain.optJSONObject(0)?.optDouble("underlying_spot_price",0.0)?:0.0
    premiumHero(stock.symbol+" Options Analysis","Live Upstox option chain · "+(if(spot>0)money(spot) else "spot loading"),chain.length().toString(),"STRIKES")
 
@@ -4102,9 +4104,64 @@ private fun homeStockSearch(){
    heading("OPTIONS INTELLIGENCE","Defined-risk strategy analysis · Historical expired-option validation")
    content.addView(btn("Strategy Lab  ›",true){openOptionsStrategyLab(stock,chain,spot)})
    content.addView(btn("Historical Options Backtest  ›",false){openOptionsHistoricalBacktest(stock,spot)})
+   content.addView(btn("Paper Trade a Strategy  ›",true){openPaperTradeDialog(stock,chain,spot)})
+   content.addView(btn("View Paper Trading Portfolio  ›",false){render("Paper Trading")})
    card("DATA ACCESS","Expired option contracts and candles require Upstox Plus API access. No synthetic option prices are used. Paper analysis only · no orders placed.")
   }
 
+
+
+  private fun openPaperTradeDialog(stock:FnoEquity,chain:org.json.JSONArray,spot:Double){
+   if(chain.length()==0||spot<=0){toast("Load a live option chain before placing a paper trade.");return}
+   val names=listOf("Long Call","Long Put","Bull Call Spread","Bear Put Spread","Long Straddle","Long Strangle","Iron Condor")
+   val strategySpinner=Spinner(this,Spinner.MODE_DROPDOWN).apply{stylePaletteSpinner(this);adapter=compactSpinnerAdapter(names)}
+   val lots=EditText(this).apply{hint="Lots";inputType=InputType.TYPE_CLASS_NUMBER;setText("1");setTextColor(ink());setSingleLine(true)}
+   val box=LinearLayout(this).apply{orientation=1;setPadding(dp(14),dp(8),dp(14),dp(4));addView(txt("STRATEGY",9f,muted(),true));addView(strategySpinner);addView(txt("LOTS",9f,muted(),true));addView(lots);addView(txt("Paper fill uses current option LTP. No broker order is sent.",10f,muted()))}
+   val dialog=themedDialog().setTitle(stock.symbol+" · Paper Trade").setView(box).setPositiveButton("Place paper trade",null).setNegativeButton("Cancel",null).create()
+   dialog.setOnShowListener{dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener{
+    val count=(lots.text.toString().toIntOrNull()?:1).coerceIn(1,100);val name=names[strategySpinner.selectedItemPosition]
+    val strategy=OptionsIntelligenceEngine.buildStrategy(name,chain,spot,stock.lotSize,count)
+    if(strategy==null){toast("Live premiums or required strikes are unavailable.");return@setOnClickListener}
+    val position=PaperTradingRepository.open(this,stock.symbol,fnoSelectedExpiry,name,strategy)
+    if(position==null){toast("Insufficient virtual capital for the estimated risk reserve.");return@setOnClickListener}
+    dialog.dismiss();toast("Paper position opened · "+position.id.take(8));render("Paper Trading")
+   }}
+   dialog.show()
+  }
+
+  private fun paperTradingPage(){
+   val rows=PaperTradingRepository.read(this);val open=rows.filter{it.status=="OPEN"};val closed=rows.filter{it.status=="CLOSED"}
+   val reserved=open.sumOf{it.reservedCapital};val unrealised=open.sumOf{it.unrealisedPnl};val realised=closed.sumOf{it.realisedPnl}
+   heading("Paper Trading","Simulated options execution · no broker orders")
+   premiumHero("Virtual portfolio","₹5,00,000 starting capital",open.size.toString(),"OPEN POSITIONS")
+   val metrics=LinearLayout(this).apply{orientation=0}
+   listOf(Triple("AVAILABLE",500000.0-reserved,accent),Triple("RESERVED",reserved,muted()),Triple("UNREALISED",unrealised,if(unrealised>=0)positive() else negative()),Triple("REALISED",realised,if(realised>=0)positive() else negative())).forEach{m->
+    val panel=LinearLayout(this).apply{orientation=1;setPadding(dp(7),dp(8),dp(5),dp(8));background=glassPanel(panel(),10)}
+    panel.addView(txt(m.first,7f,muted(),true));panel.addView(txt(money(m.second),10f,m.third,true))
+    metrics.addView(panel,LinearLayout.LayoutParams(0,-2,1f).apply{marginEnd=dp(4)})
+   }
+   content.addView(metrics,LinearLayout.LayoutParams(-1,-2).apply{bottomMargin=dp(9)})
+   content.addView(btn("←  F&O Stocks",false){render("F&O")})
+   heading("OPEN POSITIONS",open.size.toString()+" active trades")
+   if(open.isEmpty())card("NO OPEN POSITIONS","Start a paper trade from an F&O stock's Options Analysis page.")
+   open.forEach{trade->
+    val panel=LinearLayout(this).apply{orientation=1;setPadding(dp(12),dp(11),dp(12),dp(11));background=glassPanel(panel(),13)}
+    panel.addView(txt(trade.symbol+" · "+trade.strategy,12f,ink(),true))
+    panel.addView(txt("Expiry "+trade.expiry+" · "+trade.lots+" lot(s) · "+trade.openedAt,9f,muted()))
+    panel.addView(txt("Entry net debit / credit · "+money(trade.entryNet)+" · Risk reserve "+money(trade.reservedCapital),9f,muted()))
+    panel.addView(txt("Last marked P&L · "+money(trade.unrealisedPnl),13f,if(trade.unrealisedPnl>=0)positive() else negative(),true))
+    panel.addView(btn("Close at last available marks",true){
+     val done=PaperTradingRepository.close(this,trade.id)
+     if(done!=null){toast("Paper trade closed · "+money(done.realisedPnl));render("Paper Trading")}
+    })
+    content.addView(panel,LinearLayout.LayoutParams(-1,-2).apply{bottomMargin=dp(7)})
+   }
+   heading("TRADE JOURNAL",closed.size.toString()+" completed trades")
+   if(closed.isEmpty())card("JOURNAL EMPTY","Closed trades and realised P&L will appear here.")
+   closed.sortedByDescending{it.closedAt}.take(100).forEach{t->card(t.symbol+" · "+t.strategy,(if(t.realisedPnl>=0)"Profit " else "Loss ")+money(t.realisedPnl)+"\n"+t.openedAt+" → "+t.closedAt+" · "+t.expiry)}
+   card("MARK-TO-MARKET","Open P&L uses the last option-chain LTP observed for each leg. Refresh that stock's option chain to update marks. Closing uses saved marks, not a broker execution.")
+   content.addView(btn("Refresh portfolio",false){render("Paper Trading")})
+  }
 
   private fun openOptionsStrategyLab(stock:FnoEquity, chain:org.json.JSONArray, spot:Double){
    if(chain.length()==0||spot<=0.0){toast("Load a live option chain before opening Strategy Lab.");return}
