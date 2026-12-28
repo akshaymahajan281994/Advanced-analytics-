@@ -4222,11 +4222,8 @@ private fun homeStockSearch(){
     recommendations.forEach{rec->
      val panel=LinearLayout(this).apply{orientation=1;setPadding(dp(12),dp(10),dp(12),dp(10));background=glassPanel(panel(),13)}
      panel.addView(txt(rec.name+" · "+rec.bias,12f,ink(),true))
-     panel.addView(txt(if(rec.bias.contains("conflicting",true))"Signals disagree · wait for confirmation." else rec.rationale,10f,muted()))
-     panel.addView(txt("Evidence score "+rec.score+"/100 · data coverage "+rec.coveragePct+"%",9f,accent,true))
-     panel.addView(txt("Liquidity · "+rec.liquidityNote,9f,muted()))
-     panel.addView(txt(rec.payoffNote,9f,muted()))
-     panel.addView(txt("Risk profile · "+rec.riskNote,9f,muted()))
+     panel.addView(txt(if(rec.bias.contains("conflicting",true))"Underlying trend and option flow disagree. Wait for confirmation." else rec.rationale.lineSequence().firstOrNull().orEmpty(),10f,muted()))
+     panel.addView(txt("Evidence score "+rec.score+"/100",9f,accent,true))
      panel.addView(btn("Review & paper trade",true){
       themedDialog().setTitle(rec.name+" · "+stock.symbol)
        .setMessage(OptionsIntelligenceEngine.describe(rec.strategy,spot)+"\n\n"+rec.rationale+"\n\nLiquidity · "+rec.liquidityNote+"\n"+rec.payoffNote+"\n\n"+rec.riskNote+"\n\nSystem-generated scenario, not a guaranteed signal.")
