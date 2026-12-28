@@ -1,5 +1,7 @@
 package com.akshay.nseema
 
+// Options Intelligence summary: concise first-pass report with expandable diagnostics.
+
 import android.app.Activity
 import android.app.AlertDialog
 import android.graphics.Color
