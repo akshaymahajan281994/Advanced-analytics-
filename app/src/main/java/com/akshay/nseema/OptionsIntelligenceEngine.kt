@@ -62,14 +62,39 @@ data class OptionsRecommendation(
   if(legs.map{it.strike}.distinct().size!=legs.size&&legs.size>1)return null
   return OptionsStrategy(name,legs,spot)
  }
+ fun breakevens(strategy:OptionsStrategy):List<Double>{
+  val strikes=(listOf(0.0)+strategy.legs.map{it.strike}.filter{it>0&&it.isFinite()}).distinct().sorted()
+  val roots=mutableListOf<Double>()
+  fun inspect(a:Double,b:Double){
+   val pa=strategy.pnl(a);val pb=strategy.pnl(b)
+   if(kotlin.math.abs(pa)<1e-7)roots+=a
+   if(pa*pb<0.0&&b>a)roots+=a+(b-a)*(-pa)/(pb-pa)
+   if(kotlin.math.abs(pb)<1e-7)roots+=b
+  }
+  for(i in 0 until strikes.lastIndex)inspect(strikes[i],strikes[i+1])
+  val last=strikes.lastOrNull()?:0.0
+  inspect(last,last+max(1.0,last*0.5))
+  return roots.filter{it>=0&&it.isFinite()}.distinctBy{(it*100).toLong()}.sorted()
+ }
+ fun expiryExtrema(strategy:OptionsStrategy):Pair<Double,Double>{
+  val strikes=strategy.legs.map{it.strike}.filter{it>=0&&it.isFinite()}
+  val high=max((strikes.maxOrNull()?:strategy.spot)*2.0,strategy.spot*2.0)
+  val values=(listOf(0.0,high)+strikes).distinct().map{strategy.pnl(it)}
+  return (values.maxOrNull()?:0.0) to (values.minOrNull()?:0.0)
+ }
+ fun isEconomicallyViable(strategy:OptionsStrategy):Boolean=expiryExtrema(strategy).first>0.0
+
  fun describe(s:OptionsStrategy,spot:Double):String{
-  val points=(0..600).map{spot*(0.55+it*0.0015)}
-  val pnls=points.map{s.pnl(it)}
-  val best=pnls.maxOrNull()?:0.0;val worst=pnls.minOrNull()?:0.0
-  val be=points.indices.filter{it>0&&pnls[it-1]*pnls[it]<=0}.map{points[it]}
+  val (best,worst)=expiryExtrema(s)
+  val be=breakevens(s)
   val legs=s.legs.joinToString("\n"){it.action+" "+it.right+" "+String.format(Locale.US,"%.0f",it.strike)+" · premium "+String.format(Locale.US,"%.2f",it.premium)+" · "+it.lots+" lot(s)"}
   fun rupee(v:Double)=String.format(Locale.US,"₹%,.2f",v)
-  return "Spot · "+rupee(spot)+"\nLot size · "+s.legs.first().lotSize+"\n\nLEGS\n"+legs+"\n\nMax profit in displayed range · "+rupee(best)+"\nMax loss in displayed range · "+rupee(worst)+"\nBreakeven estimate · "+(if(be.isEmpty())"Not found" else be.joinToString(" / "){rupee(it)})+"\n\nExpiry payoff estimate before brokerage, taxes and slippage. Range-based max profit/loss is not a broker margin estimate."
+  val beText=when{be.isNotEmpty()->be.joinToString(" / "){rupee(it)};best<=0.0->"None — maximum expiry payoff is below the net debit";else->"No breakeven within evaluated payoff domain"}
+  val rejection=if(best<=0.0)"\n\nSTRATEGY REJECTED · This structure cannot produce a positive expiry profit at the quoted premiums." else ""
+  return "Spot · "+rupee(spot)+"\nLot size · "+s.legs.first().lotSize+"\n\nLEGS\n"+legs+
+   "\n\nMaximum expiry profit · "+rupee(best)+"\nMaximum expiry loss · "+rupee(worst)+
+   "\nBreakeven price(s) · "+beText+
+   "\n\nExact payoff at strike boundaries; before brokerage, taxes and slippage. Risk reserve is not broker margin."+rejection
  }
 
  fun recommend(chain:JSONArray,spot:Double,lotSize:Int,context:UnderlyingContext?=null):List<OptionsRecommendation>{
@@ -154,11 +179,10 @@ data class OptionsRecommendation(
   }
   return picks.mapNotNull{(name,why)->
    val strategy=buildStrategy(name,chain,spot,lotSize,1)?:return@mapNotNull null
+   if(!isEconomicallyViable(strategy))return@mapNotNull null
    val (liquidityPenalty,liquidityNote)=liquidity(strategy)
    val score=(directionalScore-liquidityPenalty).toInt().coerceIn(0,100)
-   val payoffPoints=(0..400).map{spot*(0.70+it*0.0015)}.map{strategy.pnl(it)}
-   val maxProfit=payoffPoints.maxOrNull()?:0.0
-   val maxLoss=payoffPoints.minOrNull()?:0.0
+   val (maxProfit,maxLoss)=expiryExtrema(strategy)
    val rr=if(maxLoss<0&&maxProfit>0)maxProfit/abs(maxLoss) else 0.0
    val payoffNote="Sampled expiry payoff · max profit "+String.format(Locale.US,"₹%,.0f",maxProfit)+
     " · max loss "+String.format(Locale.US,"₹%,.0f",maxLoss)+
