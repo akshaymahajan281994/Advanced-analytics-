@@ -72,6 +72,33 @@ object ExpiredOptionsRepository{
  data class HistoricalOiSnapshot(val date:String,val expiry:String,val spotClose:Double,val totalCalls:Double,val totalPuts:Double,val strikes:List<HistoricalOiStrike>)
 
  /**
+  * Discover up to 12 distinct completed monthly expiries, newest first.
+  * Each month checks the expected last Tuesday and the preceding day for
+  * exchange-holiday shifts. Empty months are skipped; API failures are surfaced
+  * if no usable expiry can be discovered.
+  */
+ fun findLatestAvailableExpiries(token:String,underlyingKey:String,referenceDate:LocalDate,count:Int=12):List<Pair<String,List<ExpiredOptionContract>>>{
+  require(count in 1..12)
+  var month=YearMonth.from(referenceDate)
+  val found=mutableListOf<Pair<String,List<ExpiredOptionContract>>>()
+  var lastError:Exception?=null
+  repeat(18){
+   if(found.size>=count)return@repeat
+   val candidate=month.atEndOfMonth().with(TemporalAdjusters.previousOrSame(DayOfWeek.TUESDAY))
+   for(date in listOf(candidate,candidate.minusDays(1)).distinct()){
+    if(!date.isBefore(referenceDate)||found.any{it.first==date.toString()})continue
+    try{
+     val contracts=fetchExpiredContracts(token,underlyingKey,date.toString())
+     if(contracts.isNotEmpty()){found.add(date.toString() to contracts);break}
+    }catch(e:Exception){lastError=e}
+   }
+   month=month.minusMonths(1)
+  }
+  if(found.isEmpty())throw IllegalStateException("No completed monthly expiries with expired contracts were found."+(lastError?.let{" Last API response: "+it.message}?:""))
+  return found.take(count)
+ }
+
+ /**
   * Upstox exposes date-specific, strike-wise historical OI separately from
   * expired option candles. This endpoint does not provide historical Greeks.
   */
