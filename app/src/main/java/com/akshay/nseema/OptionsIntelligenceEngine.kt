@@ -91,10 +91,10 @@ data class OptionsRecommendation(
  fun describe(s:OptionsStrategy,spot:Double):String{
   val (best,worst)=expiryExtrema(s)
   val be=breakevens(s)
+  fun rupee(v:Double)=String.format(Locale.US,"₹%,.2f",v)
   val bestText=if(hasUnlimitedUpside(s))"Unlimited (net long call exposure)" else rupee(best)
   val worstText=if(hasUnlimitedLoss(s))"Unlimited (net short call exposure)" else rupee(worst)
   val legs=s.legs.joinToString("\n"){it.action+" "+it.right+" "+String.format(Locale.US,"%.0f",it.strike)+" · premium "+String.format(Locale.US,"%.2f",it.premium)+" · "+it.lots+" lot(s)"}
-  fun rupee(v:Double)=String.format(Locale.US,"₹%,.2f",v)
   val beText=when{be.isNotEmpty()->be.joinToString(" / "){rupee(it)};best<=0.0->"None — maximum expiry payoff is below the net debit";else->"No breakeven within evaluated payoff domain"}
   val rejection=if(best<=0.0)"\n\nSTRATEGY REJECTED · This structure cannot produce a positive expiry profit at the quoted premiums." else ""
   return "Spot · "+rupee(spot)+"\nLot size · "+s.legs.first().lotSize+"\n\nLEGS\n"+legs+
