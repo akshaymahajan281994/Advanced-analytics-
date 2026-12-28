@@ -4581,7 +4581,8 @@ private fun homeStockSearch(){
        expiryBatch.forEachIndexed{expiryIndex,pair->
         val (expiry,contracts)=pair
         val base=22+(expiryIndex*73/expiryBatch.size.coerceAtLeast(1))
-        updateProgress(base,"Expiry "+(expiryIndex+1)+" / "+expiryBatch.size+" · "+expiry+" · Loading underlying history…")
+        fun expiryProgress(stage:Int)=22+(((expiryIndex+stage/100.0)*73.0/expiryBatch.size.coerceAtLeast(1)).toInt())
+        updateProgress(expiryProgress(5),"Expiry "+(expiryIndex+1)+" / "+expiryBatch.size+" · "+expiry+" · Loading underlying history…")
         totalContracts+=contracts.size
         val expiryDate=LocalDate.parse(expiry)
         val fromDate=expiryDate.minusDays(90).toString()
@@ -4591,7 +4592,7 @@ private fun homeStockSearch(){
          expiryReports.add("EXPIRY · "+expiry+"\nSkipped · historical underlying candles unavailable; no strike was selected using today's spot.")
          return@forEach
         }
-        updateProgress(base+3,"Expiry "+(expiryIndex+1)+" / "+expiryBatch.size+" · Downloading historical OI snapshots…")
+        updateProgress(expiryProgress(20),"Expiry "+(expiryIndex+1)+" / "+expiryBatch.size+" · Downloading historical OI snapshots…")
         val historicalOiSnapshots=listOf(30L,10L,1L).mapNotNull{daysBack->
          ExpiredOptionsRepository.fetchLatestHistoricalOi(token,stock.underlyingKey,expiry,expiryDate.minusDays(daysBack))
         }.distinctBy{it.date}.sortedBy{it.date}
@@ -4602,7 +4603,7 @@ private fun homeStockSearch(){
         val replayStrikes=contracts.map{it.strike}.filter{it>0}.distinct().sortedBy{kotlin.math.abs(it-historicalSpot)}.take(5).sorted()
         val replayReports=mutableListOf<String>()
         for((interval,label) in listOf("30minute" to "INTRADAY","day" to "POSITIONAL")){ 
-         updateProgress(base+8,"Expiry "+(expiryIndex+1)+" / "+expiryBatch.size+" · Downloading "+label+" replay candles…")
+         updateProgress(expiryProgress(if(label=="INTRADAY")35 else 55),"Expiry "+(expiryIndex+1)+" / "+expiryBatch.size+" · Downloading "+label+" replay candles…")
          val underlyingReplay=if(interval=="day")underlyingBars else try{
           ExpiredOptionsRepository.fetchUnderlyingCandles(token,stock.underlyingKey,interval,expiry,fromDate)
          }catch(e:Exception){emptyList()}
@@ -4626,7 +4627,7 @@ private fun homeStockSearch(){
         val put=contracts.filter{it.type=="PE"&&it.strike>0}.minByOrNull{kotlin.math.abs(it.strike-historicalSpot)}
         val contractReports=mutableListOf<String>()
         listOfNotNull(call,put).forEachIndexed{contractIndex,contract->
-         updateProgress(base+35+contractIndex*10,"Expiry "+(expiryIndex+1)+" / "+expiryBatch.size+" · Analysing "+contract.type+" contract…")
+         updateProgress(expiryProgress(70+contractIndex*12),"Expiry "+(expiryIndex+1)+" / "+expiryBatch.size+" · Analysing "+contract.type+" contract…")
          successfulContracts++
          val side=if(contract.type=="CE")"CALL" else "PUT"
          var usable=false
