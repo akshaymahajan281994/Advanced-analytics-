@@ -57,8 +57,10 @@ data class OptionsRecommendation(
   val legs:List<OptionsLeg> = when(name){
    "Long Call"->listOfNotNull(leg(atm,"CE","BUY"))
    "Long Put"->listOfNotNull(leg(atm,"PE","BUY"))
-   "Bull Call Spread"->listOfNotNull(leg(atm,"CE","BUY"),leg(atm+1,"CE","SELL")).takeIf{it.size==2}?:return null
-   "Bear Put Spread"->listOfNotNull(leg(atm,"PE","BUY"),leg(atm-1,"PE","SELL")).takeIf{it.size==2}?:return null
+   "Bull Call Debit Spread"->listOfNotNull(leg(atm,"CE","BUY"),leg(atm+1,"CE","SELL"))
+   "Bull Put Credit Spread"->listOfNotNull(leg(atm-1,"PE","BUY"),leg(atm,"PE","SELL")).takeIf{it.size==2}?:return null
+   "Bear Put Debit Spread"->listOfNotNull(leg(atm,"PE","BUY"),leg(atm-1,"PE","SELL"))
+   "Bear Call Credit Spread"->listOfNotNull(leg(atm+1,"CE","BUY"),leg(atm,"CE","SELL")).takeIf{it.size==2}?:return null
    "Long Straddle"->listOfNotNull(leg(atm,"CE","BUY"),leg(atm,"PE","BUY")).takeIf{it.size==2}?:return null
    "Long Strangle"->listOfNotNull(leg(atm-1,"PE","BUY"),leg(atm+1,"CE","BUY")).takeIf{it.size==2}?:return null
    "Iron Condor"->listOfNotNull(leg(atm-2,"PE","BUY"),leg(atm-1,"PE","SELL"),leg(atm+1,"CE","SELL"),leg(atm+2,"CE","BUY")).takeIf{it.size==4}?:return null
@@ -171,9 +173,9 @@ data class OptionsRecommendation(
   val hasConflict=directionalVotes.size>1
   val bias=when{hasConflict->"Neutral / conflicting signals";directionalScore>=58.0->"Bullish";directionalScore<=42.0->"Bearish";else->"Neutral / mixed"}
   val picks=when(bias){
-   "Bullish"->listOf("Bull Call Spread" to "Bullish alignment across option positioning and available underlying trend/pattern evidence.","Long Call" to "Higher-conviction directional alternative; the full premium paid is at risk.")
-   "Bearish"->listOf("Bear Put Spread" to "Bearish alignment across option positioning and available underlying trend/pattern evidence.","Long Put" to "Directional bearish alternative; the full premium paid is at risk.")
-   else->listOf("Iron Condor" to "Mixed evidence. Defined wings express a range view but short-option risk and expiry gaps remain.","Long Straddle" to "Volatility expansion alternative; the move must exceed the combined premium and costs.")
+   "Bullish"->listOf("Bull Call Debit Spread" to "Bullish directional structure with defined debit risk.","Bull Put Credit Spread" to "Bullish-to-neutral defined-risk credit structure.","Long Call" to "Directional bullish alternative; the full premium paid is at risk.")
+   "Bearish"->listOf("Bear Put Debit Spread" to "Bearish directional structure with defined debit risk.","Bear Call Credit Spread" to "Bearish-to-neutral defined-risk credit structure.","Long Put" to "Directional bearish alternative; the full premium paid is at risk.")
+   else->return emptyList()
   }
   fun marketRow(strike:Double,right:String):Side?{
    val row=rows.minByOrNull{abs(it.strike-strike)}?:return null
