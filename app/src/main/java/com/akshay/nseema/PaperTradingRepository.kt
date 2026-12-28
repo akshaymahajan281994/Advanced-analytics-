@@ -33,6 +33,8 @@ object PaperTradingRepository{
  }.getOrDefault(emptyList())
  private fun write(context:Context,rows:List<PaperTradePosition>){val a=JSONArray();rows.forEach{a.put(it.toJson())};context.getSharedPreferences("ema_preferences",Context.MODE_PRIVATE).edit().putString(KEY,a.toString()).apply()}
  fun open(context:Context,symbol:String,expiry:String,name:String,s:OptionsStrategy):PaperTradePosition?{
+  // Reject structures whose best possible expiry payoff cannot exceed zero.
+  if(!OptionsIntelligenceEngine.isEconomicallyViable(s))return null
   val rows=read(context);val reserve=estimatedRisk(s);val available=capital(context)-rows.filter{it.status=="OPEN"}.sumOf{it.reservedCapital}
   if(reserve>available)return null
   val legs=s.legs.map{PaperTradeLeg(it.right,it.action,it.strike,it.premium,it.premium,it.lots*it.lotSize)}
