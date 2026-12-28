@@ -98,7 +98,7 @@ object HistoricalOptionsReplayEngine {
             val price=series.candles.firstOrNull{it.timestamp==time}?.open?.takeIf{it>0}?:return null
             return PositionLeg(right,action,strike,price,quantityLots,series.lotSize)
         }
-        for(i in 51 until underlying.lastIndex){
+        for(i in 51 until (underlying.lastIndex-1)){
             val bar=underlying[i];val time=bar.timestamp
             val marks=markAt(time)
             val stillOpen=mutableListOf<Position>()
@@ -202,6 +202,6 @@ object HistoricalOptionsReplayEngine {
             "\nProfit factor · "+(if(summary.profitFactor.isInfinite())"∞" else f(summary.profitFactor))+" · Max drawdown · ₹"+f(summary.maxDrawdown)+
             "\n\nSTRATEGY BREAKDOWN\n"+(lines.ifBlank{"No strategies generated"})+
             "\n\n"+summary.coverageNote+
-            "\n\nMethod · actual synchronized expired-option OHLC; entry at signal candle close; leg marks use actual closes; estimated 0.15% friction per side. This is a rules-based replay of strategy structures, not a replay of historical live option-chain recommendations. Historical OI snapshots and reconstructed Greeks are not treated as intraday inputs."
+            "\n\nMethod · actual synchronized expired-option OHLC; signal on completed underlying candle, entry at the next available option candle open; exits use synchronized OHLC with adverse stop-first handling; estimated 0.15% friction per side. This is a rules-based replay of strategy structures, not a replay of historical live option-chain recommendations. Historical OI snapshots and reconstructed Greeks are not treated as intraday inputs."
     }
 }
