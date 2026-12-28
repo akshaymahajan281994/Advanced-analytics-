@@ -82,17 +82,23 @@ data class OptionsRecommendation(
   val values=(listOf(0.0,high)+strikes).distinct().map{strategy.pnl(it)}
   return (values.maxOrNull()?:0.0) to (values.minOrNull()?:0.0)
  }
+ fun hasUnlimitedUpside(strategy:OptionsStrategy):Boolean =
+  strategy.legs.filter{it.right=="CE"}.sumOf{(if(it.action=="BUY")1 else -1)*it.lots*it.lotSize}>0
+ fun hasUnlimitedLoss(strategy:OptionsStrategy):Boolean =
+  strategy.legs.filter{it.right=="CE"}.sumOf{(if(it.action=="BUY")1 else -1)*it.lots*it.lotSize}<0
  fun isEconomicallyViable(strategy:OptionsStrategy):Boolean=expiryExtrema(strategy).first>0.0
 
  fun describe(s:OptionsStrategy,spot:Double):String{
   val (best,worst)=expiryExtrema(s)
   val be=breakevens(s)
+  val bestText=if(hasUnlimitedUpside(s))"Unlimited (net long call exposure)" else rupee(best)
+  val worstText=if(hasUnlimitedLoss(s))"Unlimited (net short call exposure)" else rupee(worst)
   val legs=s.legs.joinToString("\n"){it.action+" "+it.right+" "+String.format(Locale.US,"%.0f",it.strike)+" · premium "+String.format(Locale.US,"%.2f",it.premium)+" · "+it.lots+" lot(s)"}
   fun rupee(v:Double)=String.format(Locale.US,"₹%,.2f",v)
   val beText=when{be.isNotEmpty()->be.joinToString(" / "){rupee(it)};best<=0.0->"None — maximum expiry payoff is below the net debit";else->"No breakeven within evaluated payoff domain"}
   val rejection=if(best<=0.0)"\n\nSTRATEGY REJECTED · This structure cannot produce a positive expiry profit at the quoted premiums." else ""
   return "Spot · "+rupee(spot)+"\nLot size · "+s.legs.first().lotSize+"\n\nLEGS\n"+legs+
-   "\n\nMaximum expiry profit · "+rupee(best)+"\nMaximum expiry loss · "+rupee(worst)+
+   "\n\nMaximum expiry profit · "+bestText+"\nMaximum expiry loss · "+worstText+
    "\nBreakeven price(s) · "+beText+
    "\n\nExact payoff at strike boundaries; before brokerage, taxes and slippage. Risk reserve is not broker margin."+rejection
  }
@@ -184,8 +190,8 @@ data class OptionsRecommendation(
    val score=(directionalScore-liquidityPenalty).toInt().coerceIn(0,100)
    val (maxProfit,maxLoss)=expiryExtrema(strategy)
    val rr=if(maxLoss<0&&maxProfit>0)maxProfit/abs(maxLoss) else 0.0
-   val payoffNote="Sampled expiry payoff · max profit "+String.format(Locale.US,"₹%,.0f",maxProfit)+
-    " · max loss "+String.format(Locale.US,"₹%,.0f",maxLoss)+
+   val payoffNote="Expiry payoff · max profit "+(if(hasUnlimitedUpside(strategy))"unlimited" else String.format(Locale.US,"₹%,.0f",maxProfit))+
+    " · max loss "+(if(hasUnlimitedLoss(strategy))"unlimited" else String.format(Locale.US,"₹%,.0f",maxLoss))+
     (if(rr>0)" · range-based reward/risk "+String.format(Locale.US,"%.2f",rr)+"x" else "")
    val evidence=buildString{
     append("Multi-factor score ").append(score).append("/100 · data coverage ").append(availableWeight).append("/100 weight. ")
