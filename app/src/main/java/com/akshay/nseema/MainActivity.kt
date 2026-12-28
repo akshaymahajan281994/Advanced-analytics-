@@ -4646,7 +4646,7 @@ private fun homeStockSearch(){
            try{Thread.sleep(120)}catch(_:InterruptedException){Thread.currentThread().interrupt()}
           }
          }
-         if(underlyingReplay.size>=100&&series.size>=4){
+         if(underlyingReplay.size>=(if(label=="POSITIONAL")45 else 100)&&series.size>=4){
           researchStore.saveUnderlying(stock.symbol,expiry,label,underlyingReplay)
           series.forEach{seriesItem->
            val meta=contracts.firstOrNull{it.instrumentKey==seriesItem.key}
@@ -4768,7 +4768,7 @@ private fun homeStockSearch(){
       listOf("INTRADAY","POSITIONAL").forEach{timeframe->
        val underlying=store.loadUnderlying(stock.symbol,expiry,timeframe)
        val contracts=store.loadContracts(stock.symbol,expiry,timeframe)
-       if(underlying.size>=100&&contracts.size>=4)
+       if(underlying.size>=(if(timeframe=="POSITIONAL")40 else 100)&&contracts.size>=4)
         samples+=HistoricalStrategyResearchEngine.ExpirySample(expiry,timeframe,underlying,contracts)
        done++
        runOnUiThread{if(progress.isShowing){progress.progress=done;progress.setMessage("Replaying saved data · "+expiry+" · "+timeframe)}}
