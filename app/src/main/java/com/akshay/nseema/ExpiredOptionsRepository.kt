@@ -8,6 +8,7 @@ import java.net.URLEncoder
 import java.util.concurrent.TimeUnit
 import java.time.LocalDate
 import java.time.DayOfWeek
+import java.time.YearMonth
 import java.time.temporal.TemporalAdjusters
 
 class ExpiredOptionsApiException(val httpStatus:Int,val apiMessage:String):IllegalStateException(apiMessage)
@@ -41,24 +42,29 @@ object ExpiredOptionsRepository{
   }
  }
  /**
-  * Automatically locate the most recent completed weekly expiry with available
-  * expired contracts. NSE weekly expiry is Tuesday; Monday is also checked to
-  * handle exchange-holiday shifts. The search is bounded to avoid API bursts.
+  * NSE single-stock options use monthly expiries. Search the latest completed
+  * monthly Tuesday expiry and the preceding Monday for an exchange-holiday
+  * shift. The search is bounded to eight months to avoid API bursts.
   */
  fun findLatestAvailableExpiry(token:String,underlyingKey:String,referenceDate:LocalDate):Pair<String,List<ExpiredOptionContract>>{
-  var tuesday=referenceDate.with(TemporalAdjusters.previous(DayOfWeek.TUESDAY))
+  var month=YearMonth.from(referenceDate)
+  var candidate=month.atEndOfMonth().with(TemporalAdjusters.previousOrSame(DayOfWeek.TUESDAY))
+  if(!candidate.isBefore(referenceDate)){
+   month=month.minusMonths(1)
+   candidate=month.atEndOfMonth().with(TemporalAdjusters.previousOrSame(DayOfWeek.TUESDAY))
+  }
   var lastError:Exception?=null
   repeat(8){
-   val candidates=listOf(tuesday,tuesday.minusDays(1))
-   for(date in candidates){
+   for(date in listOf(candidate,candidate.minusDays(1))){
     try{
      val contracts=fetchExpiredContracts(token,underlyingKey,date.toString())
      if(contracts.isNotEmpty())return date.toString() to contracts
     }catch(e:Exception){lastError=e}
    }
-   tuesday=tuesday.minusWeeks(1)
+   month=month.minusMonths(1)
+   candidate=month.atEndOfMonth().with(TemporalAdjusters.previousOrSame(DayOfWeek.TUESDAY))
   }
-  throw IllegalStateException("No completed weekly expiry with expired contracts was found in the last eight weeks."+
+  throw IllegalStateException("No completed monthly stock-option expiry with expired contracts was found in the last eight months."+
    (lastError?.let{" Last API response: "+it.message}?: ""))
  }
 
