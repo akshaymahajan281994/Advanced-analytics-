@@ -4498,9 +4498,31 @@ private fun homeStockSearch(){
     0->{
      card("HISTORICAL + LIVE STRATEGY SCAN",stock.symbol+" · Spot ₹"+money(researchSpot)+" · "+opportunities.size+" historically validated candidates · "+storedEvidence.size+" stored strategy records")
      if(opportunities.isEmpty()){
-      card("NO HISTORICALLY VALIDATED TRADE",
-       if(storedEvidence.isEmpty())"Historical research has not been run for this underlying yet. Run the 12-expiry research first; the live engine will not force an Iron Condor or another default strategy."
-       else "No strategy currently passes the minimum out-of-sample evidence gate (at least 4 expiries, 20 holdout trades, positive expectancy and profit factor above 1). Wait or collect more data.")
+      card("NO STRATEGY PASSED THE LIVE EVIDENCE GATE",
+       if(storedEvidence.isEmpty())"No completed multi-leg holdout evidence is stored yet. Run the historical research first."
+       else "The app has research results, but none currently meets every live qualification rule. This is not the same as having no research or no possible market setup. Review the measured results below; do not treat unqualified setups as validated trades.")
+      if(storedEvidence.isNotEmpty()){
+       card("RESEARCH RESULTS · NOT LIVE-QUALIFIED",
+        "These are the actual stored out-of-sample results. A strategy is promoted only when it has at least 4 expiry samples, 20 holdout trades, positive expectancy and profit factor above 1.")
+       storedEvidence.forEach{e->
+        val qualified=e.expiries>=4&&e.trades>=20&&e.expectancy>0.0&&e.profitFactor>1.0&&e.verdict.startsWith("POSITIVE")
+        card((if(qualified)"QUALIFIED · " else "NOT QUALIFIED · ")+e.strategy+" · "+e.timeframe,
+         e.expiries.toString()+" expiry samples · "+e.trades+" holdout trades · "+e.wins+" wins / "+e.losses+" losses"+
+         "\nWin rate "+String.format(Locale.US,"%.1f",e.winRate)+"% · Expectancy ₹"+money(e.expectancy)+
+         " · Profit factor "+(if(e.profitFactor.isInfinite())"∞" else String.format(Locale.US,"%.2f",e.profitFactor))+
+         "\nNet P&L ₹"+money(e.netPnl)+" · Max drawdown ₹"+money(e.maxDrawdown)+
+         "\n"+e.verdict)
+       }
+      }
+      if(liveCandidates.isNotEmpty()){
+       card("CURRENT MARKET SETUPS · WATCHLIST ONLY",
+        "These structures match the current chain and technical context, but have not passed the historical evidence gate. They are shown for review, not as validated recommendations.")
+       liveCandidates.take(4).forEach{op->
+        val legs=op.strategy.legs.joinToString(" · "){it.action+" "+it.right+" "+String.format(Locale.US,"%.0f",it.strike)}
+        card(op.name+" · "+op.bias,"Current evidence rank "+op.score+"/100 · "+legs+
+         "\n"+op.payoffNote+"\nNOT HISTORICALLY VALIDATED")
+       }
+      }
      }else{
       opportunities.forEachIndexed{index,op->
        val legs=op.strategy.legs.joinToString("  ·  "){it.action+" "+it.right+" "+String.format(Locale.US,"%.0f",it.strike)}
