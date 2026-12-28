@@ -147,7 +147,9 @@ data class OptionsRecommendation(
   val flowTotal=bullishFlow+bearishFlow
   val flowScore=if(flowTotal>0)(50.0+50.0*(bullishFlow-bearishFlow)/flowTotal).coerceIn(0.0,100.0) else null
   val pcrScore=((pcr-0.70)/0.60*100.0).coerceIn(0.0,100.0)
-  // PCR is aggregate positioning context, not a directional flow signal by itself.\n  // Only price-confirmed OI build-up/unwinding determines the directional option-flow score.\n  val chainScore=flowScore?:50.0
+  // PCR is aggregate positioning context, not a directional flow signal by itself.
+  // Only price-confirmed OI build-up/unwinding determines the directional option-flow score.
+  val chainScore=flowScore?:50.0
   val technicalScore=context?.trendScore?.toDouble()?.takeIf{it in 0.0..100.0}
   val rsiScore=context?.rsi14?.takeIf{it.isFinite()}?.let{(50.0+(it-50.0)*1.15).coerceIn(0.0,100.0)}
   val macdScore=context?.macdHistogram?.takeIf{it.isFinite()}?.let{if(it>0)65.0 else if(it<0)35.0 else 50.0}
