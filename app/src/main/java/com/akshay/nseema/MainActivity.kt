@@ -4185,7 +4185,7 @@ private fun homeStockSearch(){
        "\n\nREADING THE SIGNAL\n"+insightReport.caveats)
       .setPositiveButton("Close",null).show()
     },LinearLayout.LayoutParams(-1,-2).apply{topMargin=dp(6)})
-    content.addView(pulseSurface(insightSummary,16),LinearLayout.LayoutParams(-1,-2).apply{bottomMargin=dp(8)})
+    content.addView(insightSummary,LinearLayout.LayoutParams(-1,-2).apply{bottomMargin=dp(8)})
     val underlyingContext=fnoUnderlyingContext.takeIf{fnoUnderlyingContextFor==stock.symbol}
     val underlyingText=when{
      fnoUnderlyingContextLoading->"Loading completed daily candles, EMA trend, momentum and chart patterns…"
