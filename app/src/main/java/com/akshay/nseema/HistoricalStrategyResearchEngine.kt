@@ -23,6 +23,8 @@ object HistoricalStrategyResearchEngine {
  data class Report(val evidence:List<Evidence>,val selectedByExpiry:List<String>,val notes:String)
 
  private data class Aggregate(var expiries:Int=0,val trades:MutableList<HistoricalOptionsReplayEngine.ReplayTrade> = mutableListOf())
+ private data class Config(val target:Double,val stop:Double,val hold:Int)
+ private data class Candidate(val strategy:String,val config:Config,val score:Double,val replay:HistoricalOptionsReplayEngine.Summary)
 
  fun validate(samples:List<ExpirySample>):Report{
   val aggregates=linkedMapOf<String,Aggregate>()
@@ -33,21 +35,24 @@ object HistoricalStrategyResearchEngine {
    if(bars.size<slowPeriod+20||sample.contracts.size<4)return@forEach
    val split=(bars.size*0.70).toInt().coerceIn(slowPeriod+5,bars.lastIndex-1)
    val splitTime=bars[split].timestamp
-   val replay=runCatching{HistoricalOptionsReplayEngine.replay(sample.expiry,sample.timeframe,bars,sample.contracts,1)}.getOrNull()?:return@forEach
-   val training=replay.trades.filter{it.entryTime<splitTime&&it.exitTime<splitTime}
-   val holdout=replay.trades.filter{it.entryTime>=splitTime}
-   val trainByStrategy=training.groupBy{it.strategy}.mapValues{(_,trades)->metrics(trades)}
-   val best=trainByStrategy.filterValues{it.first>=(if(sample.timeframe.equals("POSITIONAL",true))1 else 3)}.maxByOrNull{(_,m)->
-    val expectancy=m.second
-    val pf=m.third.coerceAtMost(4.0)
-    expectancy*0.7+pf*0.3
-   }?.key ?: return@forEach
-   val tested=holdout.filter{it.strategy==best}
+   val configs=listOf(Config(0.75,0.50,8),Config(1.0,0.60,12),Config(1.5,0.75,16))
+   val candidates=mutableListOf<Candidate>()
+   configs.forEach{config->
+    val replay=runCatching{HistoricalOptionsReplayEngine.replay(sample.expiry,sample.timeframe,bars,sample.contracts,1,config.target,config.stop,config.hold)}.getOrNull()?:return@forEach
+    val training=replay.trades.filter{it.entryTime<splitTime&&it.exitTime<splitTime}
+    val trainByStrategy=training.groupBy{it.strategy}.mapValues{(_,trades)->metrics(trades)}
+    trainByStrategy.filterValues{it.first>=(if(sample.timeframe.equals("POSITIONAL",true))1 else 3)}.forEach{(strategy,m)->
+     val score=m.second*0.7+m.third.coerceAtMost(4.0)*0.3
+     candidates+=Candidate(strategy,config,score,replay)
+    }
+   }
+   val best=candidates.maxByOrNull{it.score}?:return@forEach
+   val tested=best.replay.trades.filter{it.strategy==best.strategy&&it.entryTime>=splitTime}
    if(tested.isEmpty())return@forEach
-   val key=sample.timeframe+" · "+best
+   val key=sample.timeframe+" · "+best.strategy
    val agg=aggregates.getOrPut(key){Aggregate()}
    agg.expiries++;agg.trades.addAll(tested)
-   selected+="${sample.expiry} · ${sample.timeframe} → ${best} · holdout ${tested.size}"
+   selected+=sample.expiry+" · "+sample.timeframe+" → "+best.strategy+" · target "+best.config.target+"R / stop "+best.config.stop+"R / hold "+best.config.hold+" bars · holdout "+tested.size
   }
   val evidence=aggregates.map{(key,agg)->
    val split=key.indexOf(" · ");val timeframe=key.substring(0,split);val strategy=key.substring(split+3)
@@ -61,7 +66,7 @@ object HistoricalStrategyResearchEngine {
    Evidence(strategy,timeframe,agg.expiries,m[0].toInt(),m[3].toInt(),m[4].toInt(),m[5],m[1],m[2],m[6],m[7],verdict)
   }.sortedWith(compareByDescending<Evidence>{it.expectancy}.thenByDescending{it.profitFactor})
   return Report(evidence,selected,
-   "Walk-forward method: within each expiry, strategy selection uses only the first 70% of underlying history and completed replay trades. The selected structure is measured on trades entered in the later 30%. Intraday uses EMA20/50; positional uses EMA10/20 to respect the shorter life of expired contracts. Expiries with fewer than three training trades for every structure or no holdout trades are excluded. Results are multi-leg structure benchmarks, not calibrated probabilities. Execution marks are actual synchronized option OHLC closes with conservative missing-data handling and estimated friction.")
+   "Walk-forward method: within each expiry, strategy selection uses only the first 70% of underlying history and completed replay trades. The selected structure and risk parameters are measured on trades entered in the later 30%. Intraday uses EMA20/50; positional uses EMA10/20 to respect the shorter life of expired contracts. Expiries with fewer than three training trades for every structure or no holdout trades are excluded. Results are multi-leg structure benchmarks, not calibrated probabilities. Execution marks are actual synchronized option OHLC closes with conservative missing-data handling and estimated friction.")
  }
 
  /** count, expectancy, PF, wins, losses, win rate, net, max drawdown */
