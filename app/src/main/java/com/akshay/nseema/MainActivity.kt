@@ -4469,6 +4469,7 @@ private fun homeStockSearch(){
   private var researchTab=0
   private var researchSelected:OptionsIntelligenceEngine.OptionsRecommendation?=null
   private var researchLots=1
+  private val researchEvidence=mutableMapOf<String,HistoricalStrategyValidator.ComparableEvidence>()
   private fun openOptionsHistoricalBacktest(stock:FnoEquity,chain:org.json.JSONArray,spot:Double){
    if(TokenVault.read(this).isNullOrBlank()){toast("Connect Upstox before opening Options Research Lab.");return}
    if(chain.length()==0){toast("Load the live option chain first.");return}
@@ -4503,13 +4504,16 @@ private fun homeStockSearch(){
         "\n"+legs+
         "\n"+op.payoffNote+
         "\n"+op.liquidityNote+
+        "\n"+(op.strategy.legs.map{it.right}.distinct().singleOrNull()?.let{side->
+         listOf("INTRADAY","POSITIONAL").mapNotNull{tf->researchEvidence[side+" · "+tf]?.let{e->tf+" ATM benchmark · "+e.trades+" holdout trades · target-first "+String.format(Locale.US,"%.1f",e.targetPct)+"% · stop-first "+String.format(Locale.US,"%.1f",e.stopPct)+"% · "+e.verdict}}.joinToString("\n")
+        }?.takeIf{it.isNotBlank()}?:"Historical comparable evidence · Run 12-expiry review")+
         "\n"+(if(selected)"SELECTED" else "Tap to build trade plan")) {
          researchSelected=op;researchTab=2;render("Options Research Lab")
         }
       }
      }
      card("HOW TO READ THE RANK","The score ranks current option-flow, trend, momentum and pattern evidence. It is not a success probability. Conflicting signals are deliberately downgraded.")
-     card("HISTORICAL MATCHING","The 12-expiry review remains available separately. Exact comparable-setup hit rates are not yet connected to this live ranking; no historical probability is fabricated.")
+     card("HISTORICAL COMPARABLE EVIDENCE",if(researchEvidence.isEmpty())"Run the 12-expiry review to calculate out-of-sample target-first and stop-first rates for CE/PE ATM premium benchmarks." else "Side and timeframe benchmark statistics are attached to matching directional candidates. They are not forecasts or exact multi-leg replay results.")
     }
     1->{
      card("HISTORICAL PERFORMANCE","Review actual expired-contract candles across up to 12 completed expiries.")
@@ -4527,6 +4531,11 @@ private fun homeStockSearch(){
        val be=OptionsIntelligenceEngine.breakevens(s)
        card("SELECTED OPPORTUNITY",selected.name+" · "+selected.bias+" · Evidence rank "+selected.score+"/100")
        card("AUTOMATIC TRADE STRUCTURE",OptionsIntelligenceEngine.describe(s,researchSpot))
+       val sideKey=s.legs.map{it.right}.distinct().singleOrNull()
+       val evidenceLines=sideKey?.let{side->listOf("INTRADAY","POSITIONAL").mapNotNull{tf->
+        researchEvidence[side+" · "+tf]?.let{e->tf+" · "+e.trades+" holdout trades · target-first "+String.format(Locale.US,"%.1f",e.targetPct)+"% · stop-first "+String.format(Locale.US,"%.1f",e.stopPct)+"% · "+e.verdict}
+       }}?:emptyList()
+       card("HISTORICAL COMPARABLE EVIDENCE",if(evidenceLines.isEmpty())"No side-specific benchmark available. Multi-leg historical performance is not inferred from a single-leg sample." else "ATM long-premium benchmark · "+sideKey+"\n"+evidenceLines.joinToString("\n")+"\nNot an exact match for this multi-leg structure.")
        card("RISK & REWARD","Maximum expiry profit · "+money(maxProfit)+
         "\nMaximum expiry loss · "+money(maxLoss)+
         "\nBreakeven(s) · "+(if(be.isEmpty())"Not available" else be.joinToString(" / "){money(it)})+
@@ -4682,6 +4691,8 @@ private fun homeStockSearch(){
          "\n"+(if(replayShort.isEmpty())"Replay unavailable" else replayShort.joinToString("\n"))
         )
        }
+       researchEvidence.clear()
+       researchEvidence.putAll(validationSamples.mapValues{(_,samples)->HistoricalStrategyValidator.comparableEvidence(samples)})
        val validationReport=validationSamples.entries.joinToString("\n\n"){(label,samples)->
         label+"\n"+HistoricalStrategyValidator.analyseAcrossExpiries(samples)
        }
