@@ -24,8 +24,8 @@ object PaperTradingRepository{
  const val initialCapital=10000000.0
  private const val KEY="options_paper_trades_v1"
  private const val CAPITAL_KEY="options_paper_virtual_capital"
- fun capital(context:Context):Double=context.getSharedPreferences("ema_preferences",Context.MODE_PRIVATE).getFloat(CAPITAL_KEY,initialCapital.toFloat()).toDouble()
- fun setCapital(context:Context,value:Double){context.getSharedPreferences("ema_preferences",Context.MODE_PRIVATE).edit().putFloat(CAPITAL_KEY,value.toFloat()).apply()}
+ fun capital(context:Context):Double=context.getSharedPreferences("ema_preferences",Context.MODE_PRIVATE).getString(CAPITAL_KEY,null)?.toDoubleOrNull()?:initialCapital
+ fun setCapital(context:Context,value:Double){context.getSharedPreferences("ema_preferences",Context.MODE_PRIVATE).edit().putString(CAPITAL_KEY,value.toString()).apply()}
  private fun stamp()=SimpleDateFormat("dd MMM yyyy HH:mm",Locale.US).format(Date())
  fun read(context:Context):List<PaperTradePosition> = runCatching{
   val a=JSONArray(context.getSharedPreferences("ema_preferences",Context.MODE_PRIVATE).getString(KEY,"[]")?:"[]")
