@@ -214,7 +214,7 @@ data class OptionsRecommendation(
  }
  fun backtest(candles:List<OptionCandle>,interval:String,contract:String,expiry:String):String{
   val bars=candles.sortedBy{it.timestamp}.filter{it.open>0&&it.close>0&&it.high>0&&it.low>0}
-  if(bars.size<60)throw IllegalStateException("At least 60 valid option candles are required; received "+bars.size+".")
+  if(bars.size<2)throw IllegalStateException("At least two valid option candles are required; received "+bars.size+".")
   val closes=bars.map{it.close}
   val first=bars.first();val last=bars.last()
   val highest=bars.maxOf{it.high};val lowest=bars.minOf{it.low}
@@ -255,7 +255,7 @@ data class OptionsRecommendation(
     "\nNet compounded "+String.format(Locale.US,"%+.2f%%",(equity-1)*100)+" · Profit factor "+
     (if(factor.isInfinite())"∞" else String.format(Locale.US,"%.2f",factor))+" · Trade drawdown "+String.format(Locale.US,"%.2f%%",drawdown*100)
   }
-  val trainAndTest=if(trades.isEmpty())"No crossover trades were generated; strategy backtest is not statistically available." else{
+  val trainAndTest=if(trades.isEmpty())"Zero EMA20/50 crossover trades occurred in this sample. The descriptive premium-history review remains valid; no trade-performance claim is made." else{
    val split=if(trades.size>=2)(trades.size*0.7).toInt().coerceIn(1,trades.size-1) else trades.size
    "WALK-FORWARD TRAIN\n"+stats(trades.take(split))+"\n\nOUT-OF-SAMPLE TEST\n"+stats(trades.drop(split))
   }
@@ -276,6 +276,8 @@ data class OptionsRecommendation(
    "\nMaximum peak-to-trough drawdown · "+String.format(Locale.US,"%.2f%%",maxDrawdown*100)+
    "\nPer-candle return volatility · "+String.format(Locale.US,"%.2f%%",barVol)+
    "\nAverage reported volume · "+String.format(Locale.US,"%.0f",averageVolume)+
+   "\nHistorical OI · "+(if(bars.any{it.openInterest>0})"first "+String.format(Locale.US,"%.0f",bars.first{it.openInterest>0}.openInterest)+" · last "+String.format(Locale.US,"%.0f",bars.last{it.openInterest>0}.openInterest) else "not supplied by expired-candle response")+
+    "\nHistorical IV / Greeks · Not supplied by this candle endpoint"+
    "\nLatest premium trend · "+trend+
    "\nExpiry-day candle present · "+(if(expiryCandle)"Yes" else "No — last available candle is "+last.timestamp)+
    "\n\nEMA 20/50 CROSSOVER VALIDATION"+
