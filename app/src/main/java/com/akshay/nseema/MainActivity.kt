@@ -78,6 +78,7 @@ class MainActivity:Activity(){
  private var monteCarloSimulationExpanded=true
  private var dark=false
  private var timeframe="Daily"
+ private val stockInsightsTimeframes=listOf("Monthly","Weekly","Daily","4 Hour","2 Hour","1 Hour","30 Min")
  private var patternLoading=false
  private var patternProgressView:TextView?=null
  private var patternStatus="Choose a stock to scan for chart patterns."
