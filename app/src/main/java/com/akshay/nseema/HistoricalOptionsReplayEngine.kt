@@ -1,7 +1,6 @@
 package com.akshay.nseema
 
 import java.time.LocalDate
-import java.time.temporal.ChronoUnit
 import java.util.Locale
 import kotlin.math.abs
 import kotlin.math.max
@@ -94,7 +93,10 @@ object HistoricalOptionsReplayEngine {
             if(position.legs.any{!marks.containsKey(it.right+":"+it.strike)})unpricedExits++
             val gross=pnl(position.legs,exitMarks)
             val exitLegs=position.legs.map{leg->LegFill(leg.right,leg.action,leg.strike,leg.entry,exitMarks.getValue(leg.right+":"+leg.strike),leg.quantity)}
-            val friction=position.legs.sumOf{it.entry*it.quantity*it.lotSize}*0.0015*2.0
+            // Estimated turnover friction is charged on both entry and actual exit premium.
+            val friction=position.legs.sumOf{leg->
+                (leg.entry+exitMarks.getValue(leg.right+":"+leg.strike))*leg.quantity*leg.lotSize
+            }*0.0015
             val net=gross-friction
             val risk=position.maxLoss.coerceAtLeast(1.0)
             val trade=ReplayTrade(expiry,timeframe,position.name,position.signal,underlying[position.entryIndex].timestamp,
@@ -106,14 +108,29 @@ object HistoricalOptionsReplayEngine {
         }
         fun makeLeg(right:String,action:String,strike:Double,time:String):PositionLeg? {
             val series=contracts[right+":"+strike]?:return null
-            val price=series.candles.firstOrNull{it.timestamp==time}?.open?.takeIf{it>0}?:return null
+            val candle=series.candles.firstOrNull{it.timestamp==time}?.takeIf(::valid)?:return null
+            val price=candle.open.takeIf{it>0}?:return null
             return PositionLeg(right,action,strike,price,quantityLots,series.lotSize)
         }
         val fastPeriod=if(timeframe.equals("POSITIONAL",true))10 else 20
         val slowPeriod=if(timeframe.equals("POSITIONAL",true))20 else 50
+        val expiryDate=runCatching{LocalDate.parse(expiry)}.getOrNull()
         for(i in (slowPeriod+1) until (underlying.lastIndex-1)){
             val bar=underlying[i];val time=bar.timestamp
             val marks=markAt(time)
+            // Do not carry an expired option beyond its expiry date. Settle every leg
+            // against the underlying close's intrinsic value and stop opening new trades.
+            val barDate=runCatching{LocalDate.parse(time.take(10))}.getOrNull()
+            if(expiryDate!=null&&barDate!=null&&!barDate.isBefore(expiryDate)){
+                open.toList().forEach{position->
+                    val settlement=position.legs.associate{leg->
+                        (leg.right+":"+leg.strike) to intrinsic(leg.right,bar.close,leg.strike)
+                    }
+                    closePosition(position,i,"EXPIRY SETTLEMENT · intrinsic value",settlement,bar.close)
+                }
+                open.clear()
+                break
+            }
             val stillOpen=mutableListOf<Position>()
             open.forEach{position->
                 val complete=position.legs.all{marks.containsKey(it.right+":"+it.strike)}
@@ -199,13 +216,20 @@ object HistoricalOptionsReplayEngine {
                 open+=Position(name,signal,i+1,underlying[i+1].open,legs,maxLoss)
             }
         }
-        if(underlying.isNotEmpty()){
+        if(underlying.isNotEmpty()&&open.isNotEmpty()){
             val last=underlying.last()
             val marks=markAt(last.timestamp)
+            val lastDate=runCatching{LocalDate.parse(last.timestamp.take(10))}.getOrNull()
+            val settleAtExpiry=expiryDate!=null&&lastDate!=null&&!lastDate.isBefore(expiryDate)
             open.toList().forEach{position->
+                val exitMarks=if(settleAtExpiry)position.legs.associate{leg->
+                    (leg.right+":"+leg.strike) to intrinsic(leg.right,last.close,leg.strike)
+                } else marks
                 closePosition(position,underlying.lastIndex,
-                    if(position.legs.all{marks.containsKey(it.right+":"+it.strike)})"END OF SAMPLE" else "NO SYNCHRONIZED QUOTE · last available marks",
-                    marks,last.close)
+                    if(settleAtExpiry)"EXPIRY SETTLEMENT · intrinsic value"
+                    else if(position.legs.all{marks.containsKey(it.right+":"+it.strike)})"END OF SAMPLE"
+                    else "NO SYNCHRONIZED QUOTE · last available marks",
+                    exitMarks,last.close)
             }
         }
         val wins=completed.filter{it.pnl>0};val losses=completed.filter{it.pnl<0}
