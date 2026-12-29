@@ -4360,6 +4360,69 @@ private fun homeStockSearch(){
     }
     content.addView(underlyingCard,LinearLayout.LayoutParams(-1,-2).apply{bottomMargin=dp(8)})
     if(fnoUnderlyingContextError.isNotBlank())content.addView(btn("Retry underlying analysis",false){fnoUnderlyingContextFor="";fnoUnderlyingContextError="";loadFnoUnderlyingContext(stock)})
+    // New explainable F&O decision layer. Evidence score is not a win probability.
+    val decisionHorizon=runCatching{FnoDecisionEngine.Horizon.valueOf(prefs.getString("fno_decision_horizon","INTRADAY")?: "INTRADAY")}.getOrDefault(FnoDecisionEngine.Horizon.INTRADAY)
+    val decisionContext=FnoDecisionEngine.CandleContext(
+     trendScore=underlyingContext?.trendScore?.toDouble(),
+     momentumScore=underlyingContext?.rsi14?.let{(50.0+(it-50.0)*1.15).coerceIn(0.0,100.0)},
+     volumeConfirmation=null,
+     sectorScore=null,
+     indexScore=null
+    )
+    val decisionReport=runCatching{
+     FnoDecisionEngine.analyse(chain,spot,decisionHorizon,decisionContext,fnoPreviousChainRows)
+    }.getOrNull()
+    heading("F&O DECISION INTELLIGENCE","Explainable evidence · separate intraday and positional views")
+    val horizonRow=LinearLayout(this).apply{orientation=0}
+    listOf(FnoDecisionEngine.Horizon.INTRADAY,FnoDecisionEngine.Horizon.POSITIONAL).forEach{h->
+     val active=h==decisionHorizon
+     horizonRow.addView(btn(if(active)"✓ "+h.name else h.name.replace("_"," "),active){
+      prefs.edit().putString("fno_decision_horizon",h.name).apply()
+      render("F&O Stock")
+     },LinearLayout.LayoutParams(0,-2,1f).apply{marginEnd=dp(5)})
+    }
+    content.addView(horizonRow,LinearLayout.LayoutParams(-1,-2).apply{bottomMargin=dp(6)})
+    if(decisionReport==null){
+     card("DECISION ENGINE","Unable to calculate the report from the current chain. Refresh the option chain and retry.")
+    }else{
+     val directionColor=when(decisionReport.direction){
+      FnoDecisionEngine.Direction.BULLISH->positive()
+      FnoDecisionEngine.Direction.BEARISH->negative()
+      else->accent
+     }
+     val decisionCard=LinearLayout(this).apply{orientation=1;setPadding(dp(12),dp(11),dp(12),dp(11));background=glassPanel(panel(),14)}
+     decisionCard.addView(txt(decisionReport.direction.name.replace("_"," "),15f,directionColor,true))
+     decisionCard.addView(txt("Evidence score · "+(decisionReport.evidenceScore?.let{"$it/100"}?:"Unavailable")+"   ·   Coverage "+decisionReport.dataCoverage+"/6",10f,muted(),true).apply{setPadding(0,dp(4),0,dp(6))})
+     decisionCard.addView(txt("Support · "+(decisionReport.support?.let{money(it)}?:"—")+"    Resistance · "+(decisionReport.resistance?.let{money(it)}?:"—"),10f,ink(),true))
+     decisionCard.addView(txt("Evidence score is not probability of profit. Direction is withheld when independent evidence is insufficient or conflicting.",9f,muted()).apply{setPadding(0,dp(5),0,dp(5))})
+     decisionReport.explanation.forEach{decisionCard.addView(txt("• "+it,9f,muted()).apply{setPadding(0,dp(2),0,dp(1))})}
+     if(decisionReport.scenarios.isNotEmpty()){
+      decisionCard.addView(txt("VOLATILITY SCENARIOS",10f,ink(),true).apply{setPadding(0,dp(7),0,dp(3))})
+      decisionReport.scenarios.forEach{scenario->
+       decisionCard.addView(txt(scenario.label+" · "+money(scenario.low)+" – "+money(scenario.high),9f,accent,true))
+      }
+     }else decisionCard.addView(txt("Price scenarios unavailable · ATR / realised volatility not yet supplied by the current candle adapter.",9f,muted()).apply{setPadding(0,dp(5),0,dp(2))})
+     if(decisionReport.contracts.isNotEmpty()){
+      decisionCard.addView(txt("LIQUID CONTRACT SHORTLIST",10f,ink(),true).apply{setPadding(0,dp(7),0,dp(3))})
+      decisionReport.contracts.forEach{contract->
+       decisionCard.addView(txt(contract.strike.toInt().toString()+" "+contract.right+" · "+contract.moneyness+" · LTP "+money(contract.ltp)+" · score "+contract.score+"/100",9f,ink(),true))
+       decisionCard.addView(txt("IV "+String.format(Locale.US,"%.1f",contract.iv)+" · Vol "+fnoCompact(contract.volume)+" · OI "+fnoCompact(contract.oi)+" · spread "+(contract.spreadPct?.let{String.format(Locale.US,"%.1f%%",it)}?:"unavailable"),8f,muted()))
+      }
+     }else decisionCard.addView(txt("No directional contract shortlist · neutral, conflicted or insufficient evidence.",9f,muted()).apply{setPadding(0,dp(5),0,dp(2))})
+     if(decisionReport.positioning.isNotEmpty()){
+      decisionCard.addView(btn("Inspect strike-level OI and price evidence",false){
+       val detail=decisionReport.positioning.joinToString("\n"){e->
+        String.format(Locale.US,"%.0f %s · %s · OI %.0f → %.0f · premium %.2f → %.2f · confidence %.0f%%",e.strike,e.right,e.signal.name.replace("_"," "),e.previousOi,e.oi,e.previousPremium,e.premium,e.confidence*100)
+       }
+       themedDialog().setTitle("Strike positioning · "+stock.symbol).setMessage(detail).setPositiveButton("Close",null).show()
+      })
+     }
+     if(decisionReport.warnings.isNotEmpty()){
+      decisionCard.addView(txt("DATA QUALITY & LIMITATIONS",9f,ink(),true).apply{setPadding(0,dp(7),0,dp(3))})
+      decisionReport.warnings.forEach{decisionCard.addView(txt("• "+it,8f,muted()).apply{setPadding(0,dp(1),0,dp(1))})}
+     }
+     content.addView(decisionCard,LinearLayout.LayoutParams(-1,-2).apply{bottomMargin=dp(8)})
+    }
     val recommendations=OptionsIntelligenceEngine.recommend(chain,spot,stock.lotSize,underlyingContext)
     heading("SYSTEM-GENERATED STRATEGIES","Strategy bias reflects alignment; underlying trend and option flow are shown separately")
     if(recommendations.isEmpty()){
