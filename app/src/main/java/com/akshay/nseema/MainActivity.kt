@@ -3360,6 +3360,19 @@ private fun homeStockSearch(){
     )
     val monteCarlo=null
     runOnUiThread{
+     // Persist only unseen holdout outcomes; a card never displays training-fit figures.
+     if(historicalValidation!=null){
+      historicalValidation.holdoutByPattern.forEach{(type,metrics)->
+       val resolved=metrics.favourableFirst+metrics.adverseFirst+metrics.sameBar
+       val precision=metrics.directionalPrecisionPct
+       val key="pattern_hist_rel_"+symbol.lowercase(Locale.US)+"_"+tf.lowercase(Locale.US).replace(" ","_")+"_"+type.name.lowercase(Locale.US)
+       if(resolved>=30 && precision!=null && precision.isFinite()){
+        prefs.edit().putString(key,org.json.JSONObject().put("precision",precision).put("resolved",resolved).put("signals",metrics.detections).toString()).apply()
+       }else{
+        prefs.edit().remove(key).apply()
+       }
+      }
+     }
      val pct= {v:Double?->v?.let{String.format(Locale.US,"%.2f%%",it)}?:"—"}
      val targetPrice=result.suggestedTargetPct?.let{livePrice*(if(bullish)1+it/100.0 else 1-it/100.0)}
      val stopPrice=result.suggestedStopPct?.let{livePrice*(if(bullish)1-it/100.0 else 1+it/100.0)}
@@ -5803,6 +5816,23 @@ private fun chartPatternsPage(){
      background=GradientDrawable().apply{cornerRadius=dp(8).toFloat();setColor(blend(gradeColor,panel(),0.16f));setStroke(dp(1),gradeColor)}
     })
     body.addView(qualityRow)
+    val historicalKey="pattern_hist_rel_"+setup.symbol.lowercase(Locale.US)+"_"+patternTimeframe.lowercase(Locale.US).replace(" ","_")+"_"+setup.pattern.lowercase(Locale.US).replace(" ","_")
+    val historicalRaw=prefs.getString(historicalKey,null)
+    val historical=runCatching{org.json.JSONObject(historicalRaw?: "").takeIf{it.optInt("resolved",0)>=30}}.getOrNull()
+    val historicalRow=LinearLayout(this).apply{orientation=0;gravity=Gravity.CENTER_VERTICAL;setPadding(dp(47),dp(5),0,0)}
+    historicalRow.addView(txt("HISTORICAL RELIABILITY",8f,muted(),true))
+    if(historical!=null){
+     val reliability=historical.optDouble("precision",Double.NaN)
+     val resolved=historical.optInt("resolved",0)
+     if(reliability.isFinite()){
+      val reliabilityColor=if(reliability>=60)positive() else if(reliability>=45)accent else negative()
+      historicalRow.addView(txt(String.format(Locale.US,"%.1f%%",reliability),11f,reliabilityColor,true).apply{setPadding(dp(7),0,dp(6),0)})
+      historicalRow.addView(txt("· $resolved resolved holdout examples",8f,muted()))
+     }else historicalRow.addView(txt("NOT CALIBRATED",8f,muted(),true).apply{setPadding(dp(7),0,0,0)})
+    }else{
+     historicalRow.addView(txt("NOT CALIBRATED",8f,muted(),true).apply{setPadding(dp(7),0,0,0)})
+    }
+    body.addView(historicalRow)
    }
    if((statusLabel=="Breakout"||statusLabel=="Breakdown")&&matchingSetup!=null){
     val p=matchingSetup
