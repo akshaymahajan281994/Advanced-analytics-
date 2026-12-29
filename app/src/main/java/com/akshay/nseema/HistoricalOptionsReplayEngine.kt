@@ -192,8 +192,16 @@ object HistoricalOptionsReplayEngine {
         val grossWin=wins.sumOf{it.pnl};val grossLoss=abs(losses.sumOf{it.pnl})
         val pf=if(grossLoss>0)grossWin/grossLoss else if(grossWin>0)Double.POSITIVE_INFINITY else 0.0
         val net=completed.sumOf{it.pnl}
-        val coverage=if(completed.isEmpty())"No complete synchronized signal/contract observations; no performance conclusion."
-            else "Actual option candle coverage: "+contracts.size+" contracts · "+byTime.size+" timestamps with option observations. Strategy signals use completed underlying timeframe-specific EMA cross events (20/50 intraday; 10/20 positional); OI/IV/Greeks are not backfilled."
+        val totalContractBars=contracts.values.sumOf{it.candles.count(::valid)}
+        val synchronizedBars=underlying.count{bar->contracts.values.count{quote(it,bar.timestamp)!=null}>=2}
+        val coverage=buildString{
+            append("Actual option candle coverage: ").append(contracts.size).append(" contracts · ")
+            append(totalContractBars).append(" valid option candles · ").append(byTime.size)
+                .append(" timestamps with at least one option observation · ")
+            append(synchronizedBars).append(" underlying timestamps with at least two synchronized contracts. ")
+            if(completed.isEmpty())append("No complete synchronized signal/contract observations; no performance conclusion.")
+            else append("Strategy signals use completed underlying timeframe-specific EMA cross events (20/50 intraday; 10/20 positional); OI/IV/Greeks are not backfilled.")
+        }
         return Summary(expiry,timeframe,completed,net,if(completed.isEmpty())0.0 else wins.size*100.0/completed.size,pf,maxDd,breakdown,coverage)
     }
 
