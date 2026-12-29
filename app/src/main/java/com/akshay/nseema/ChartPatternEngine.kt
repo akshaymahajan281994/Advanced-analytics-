@@ -407,7 +407,7 @@ internal object ChartPatternEngine {
                 if (span < minimumSpan) continue
                 val highs = w.filter { it.isHigh }
                 val lows = w.filter { !it.isHigh }
-                if (highs.size < 3 || lows.size < 3) continue
+                if (highs.size < 2 || lows.size < 2) continue
                 val up = fitLine(highs)
                 val lo = fitLine(lows)
                 // R² is meaningful for sloped boundaries. A flat ceiling/floor
@@ -418,11 +418,13 @@ internal object ChartPatternEngine {
                 if (highs.any { abs(it.price - up.at(it.index)) > tol } ||
                     lows.any { abs(it.price - lo.at(it.index)) > tol }) continue
                 val window = bars.subList(start, end + 1)
+                // Wicks may briefly probe a boundary in a valid formation.
+                // Reject repeated candle-body closes outside the structure instead.
                 val boundaryBreaches = window.withIndex().count { (offset, candle) ->
                     val index = start + offset
-                    candle.high > up.at(index) + tol || candle.low < lo.at(index) - tol
+                    candle.close > up.at(index) + tol || candle.close < lo.at(index) - tol
                 }
-                if (boundaryBreaches > max(1, window.size / 20)) continue
+                if (boundaryBreaches > max(2, window.size / 6)) continue
                 val upMove = up.slope * span
                 val loMove = lo.slope * span
                 val upFlat = abs(upMove) <= atr * 0.8
@@ -1051,7 +1053,7 @@ internal object ChartPatternEngine {
                     PatternType.SYMMETRICAL_TRIANGLE, PatternType.RECTANGLE
                 )
                 if (isTriangleOrRectangle) {
-                    if (highs.size < 3 || lows.size < 3 ||
+                    if (highs.size < 2 || lows.size < 2 ||
                         span < minimumTriangleSpanBars(timeframe)) return false
                     if (abs(c.upperSlope * span) > atr * 0.8 &&
                         fitLine(highs).rSquared < 0.70) return false
@@ -1069,12 +1071,13 @@ internal object ChartPatternEngine {
                     lows.any{abs(it.price-down.at(it.index))>geometryTolerance}) return false
                 if (isTriangleOrRectangle) {
                     val window = bars.subList(c.start, c.end + 1)
+                    // Count structural closes outside the range, not normal wick probes.
                     val breaches = window.withIndex().count { (offset, candle) ->
                         val index = c.start + offset
-                        candle.high > up.at(index) + geometryTolerance ||
-                            candle.low < down.at(index) - geometryTolerance
+                        candle.close > up.at(index) + geometryTolerance ||
+                            candle.close < down.at(index) - geometryTolerance
                     }
-                    if (breaches > max(1, window.size / 20)) return false
+                    if (breaches > max(2, window.size / 6)) return false
                 }
                 when(c.type) {
                     PatternType.ASCENDING_TRIANGLE -> upperFlat && down.slope*span>atr*0.8
@@ -1516,13 +1519,9 @@ internal object ChartPatternEngine {
     }
 
     private fun minimumTriangleSpanBars(timeframe: String): Int = when {
-        timeframe.contains("month", ignoreCase = true) -> 8
-        timeframe.contains("week", ignoreCase = true) -> 12
-        timeframe.contains("30", ignoreCase = true) ||
-            timeframe.contains("hour", ignoreCase = true) ||
-            timeframe.contains("min", ignoreCase = true) ||
-            timeframe.trim().lowercase(Locale.US) in setOf("1h", "2h", "4h") -> 20
-        else -> 20
+        timeframe.contains("month", ignoreCase = true) -> 6
+        timeframe.contains("week", ignoreCase = true) -> 8
+        else -> 12
     }
 
     private fun maxFormationAgeBars(timeframe: String): Int = when {
