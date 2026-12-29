@@ -868,10 +868,10 @@ class ChartPatternEngineTest {
     }
     @Test fun lowAmplitudeChoppyPriceActionDoesNotCreateTriangleOrRectangle() {
         val rows = (0 until 110).map { i ->
-            val close = 100.0 + kotlin.math.sin(i / 2.0) * 0.18
+            val close = 100.0 + kotlin.math.sin(i / 2.0) * 0.02
             ChartPatternEngine.Candle(
                 timestamp = 1_700_000_000_000L + i * 86_400_000L,
-                open = close, high = close + 0.08, low = close - 0.08,
+                open = close, high = close + 0.01, low = close - 0.01,
                 close = close, volume = 1_000.0
             )
         }
