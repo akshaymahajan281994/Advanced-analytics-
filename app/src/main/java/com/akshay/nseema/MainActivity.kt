@@ -3951,6 +3951,27 @@ private fun homeStockSearch(){
   private var fnoChainRows:org.json.JSONArray=org.json.JSONArray()
   private var fnoPreviousChainRows:org.json.JSONArray?=null
   private var fnoChainLoadedFor=""
+  private val fnoKeys=java.util.concurrent.ConcurrentHashMap<String,String>()
+  private var fnoLoadedSymbol=""
+  private val chainStoreDelegate=lazy {
+   FnoChainStore(
+    fetchExpiries={symbol->FnoUniverseRepository.fetchOptionExpiries(fnoToken(),fnoKeys.getValue(symbol))},
+    fetchChain={symbol,expiry->FnoUniverseRepository.fetchOptionChain(fnoToken(),fnoKeys.getValue(symbol),expiry)},
+    snapshotDir=java.io.File(filesDir,"fno_snapshots"),
+    onChange={symbol->
+     val stock=fnoSelectedStock
+     if(stock!=null&&stock.symbol==symbol){
+      applyFnoState(stock)
+      if(page=="F&O Stock")window.decorView.post{
+       if(!isDestroyed&&page=="F&O Stock"&&fnoSelectedStock?.symbol==symbol)render(page)
+      }
+     }
+    }
+   )
+  }
+  private val chainStore:FnoChainStore by chainStoreDelegate
+  private fun fnoToken():String=TokenVault.read(this)?.takeIf{it.isNotBlank()}
+   ?:error("Connect Upstox in Settings to load live option data.")
   private var fnoUnderlyingContext:OptionsIntelligenceEngine.UnderlyingContext?=null
   private var fnoUnderlyingContextFor=""
   private var fnoUnderlyingContextLoading=false
@@ -4153,42 +4174,58 @@ private fun homeStockSearch(){
   }
 
 
-  private fun loadFnoChain(stock:FnoEquity, expiry:String?=null){
-   if(fnoChainLoading)return
-   val token=TokenVault.read(this)
-   if(token.isNullOrBlank()){fnoChainStatus="Connect Upstox in Settings to load live option data.";render("F&O Stock");return}
-   fnoChainLoading=true;fnoChainStatus="Loading option contracts and expiry dates…";render("F&O Stock")
-   thread(name="fno-option-chain"){
-    try{
-     val expiries=if(fnoExpiries.isEmpty())FnoUniverseRepository.fetchOptionExpiries(token,stock.underlyingKey) else fnoExpiries
-     val chosen=expiry?.takeIf{it in expiries}?:fnoSelectedExpiry.takeIf{it in expiries}?:expiries.firstOrNull().orEmpty()
-     val rows=if(chosen.isNotBlank())FnoUniverseRepository.fetchOptionChain(token,stock.underlyingKey,chosen) else org.json.JSONArray()
-     val snapshotKey="options_chain_snapshot_"+stock.symbol+"_"+chosen
-     val previousSnapshot=prefs.getString(snapshotKey,null)
-     if(rows.length()>0)prefs.edit().putString(snapshotKey,rows.toString()).putLong(snapshotKey+"_time",System.currentTimeMillis()).apply()
-     runOnUiThread{
-      if(fnoSelectedStock?.symbol!=stock.symbol){
-       fnoChainLoading=false
-       if(page=="F&O Stock")render(page)
-       return@runOnUiThread
-      }
-      fnoPreviousChainRows=previousSnapshot?.let{runCatching{org.json.JSONArray(it)}.getOrNull()}
-      fnoExpiries=expiries;fnoSelectedExpiry=chosen;fnoChainRows=rows
-      fnoChainLoadedFor=stock.symbol+"|"+chosen
-      fnoChainStatus=if(rows.length()>0)"Live chain updated · "+rows.length()+" strikes" else "No option-chain data returned for selected expiry."
-      fnoChainLoading=false;render("F&O Stock")
-     }
-    }catch(e:Exception){
-     runOnUiThread{
-      fnoChainLoading=false
-      if(fnoSelectedStock?.symbol==stock.symbol){
-       fnoChainRows=org.json.JSONArray()
-       fnoChainLoadedFor=stock.symbol+"|"+fnoSelectedExpiry
-       fnoChainStatus="Option chain unavailable: "+(e.message?:e.javaClass.simpleName).take(160)
-      }
-      if(page=="F&O Stock")render(page)
-     }
+  /** Pass force=true only from a Refresh or Retry tap. */
+  private fun loadFnoChain(stock:FnoEquity,expiry:String?=null,force:Boolean=false){
+   fnoKeys[stock.symbol]=stock.underlyingKey
+   if(fnoLoadedSymbol!=stock.symbol){
+    fnoLoadedSymbol=stock.symbol
+    fnoExpiries=emptyList()
+    fnoSelectedExpiry=""
+    fnoChainRows=org.json.JSONArray()
+    fnoPreviousChainRows=null
+    fnoChainLoadedFor=""
+    fnoChainStatus=""
+   }
+   if(expiry!=null)fnoSelectedExpiry=expiry
+   val requestedExpiry=fnoSelectedExpiry
+   val before=chainStore.state(stock.symbol,requestedExpiry)
+   val loadedBefore=fnoChainLoadedFor
+   chainStore.load(stock.symbol,requestedExpiry,force)
+   applyFnoState(stock)
+   if(before !is FnoChainStore.State.Loading || fnoChainLoadedFor!=loadedBefore){
+    val requestedSymbol=stock.symbol
+    window.decorView.post{
+     if(!isDestroyed&&page=="F&O Stock"&&fnoSelectedStock?.symbol==requestedSymbol)render(page)
     }
+   }
+  }
+
+  /** Copies store state into the variables the existing screens already read. */
+  private fun applyFnoState(stock:FnoEquity){
+   val state=chainStore.state(stock.symbol,fnoSelectedExpiry)
+   val chain=(state as? FnoChainStore.State.Ready)?.chain
+   val stale=when(state){
+    is FnoChainStore.State.Loading->state.last
+    is FnoChainStore.State.Failed->state.last
+    else->null
+   }
+   fnoChainLoading=state is FnoChainStore.State.Loading
+   fnoChainRows=chain?.rows?:stale?.rows?:org.json.JSONArray()
+   fnoPreviousChainRows=chain?.previousRows?:stale?.previousRows
+   if(chain!=null){
+    fnoExpiries=chain.expiries
+    fnoSelectedExpiry=chain.expiry
+   }
+   fnoChainLoadedFor=when{
+    chain!=null->stock.symbol+"|"+chain.expiry
+    state is FnoChainStore.State.Failed->stock.symbol+"|"+fnoSelectedExpiry
+    else->""
+   }
+   fnoChainStatus=when(state){
+    is FnoChainStore.State.Ready->"Chain loaded · "+state.chain.rows.length()+" strikes"
+    is FnoChainStore.State.Loading->if(stale!=null)"Refreshing option chain · showing last snapshot" else "Loading option chain…"
+    is FnoChainStore.State.Failed->"Option chain unavailable: "+state.message
+    else->""
    }
   }
 
@@ -4237,7 +4274,7 @@ private fun homeStockSearch(){
    expiryPanel.addView(expirySpinner)
    content.addView(expiryPanel,LinearLayout.LayoutParams(-1,-2).apply{bottomMargin=dp(7)})
    content.addView(btn(if(fnoChainLoading)"Refreshing option chain…" else "↻  Refresh option chain",true){
-    if(!fnoChainLoading){fnoChainLoadedFor="";loadFnoChain(stock,fnoSelectedExpiry.ifBlank{null})}
+    if(!fnoChainLoading){fnoChainLoadedFor="";loadFnoChain(stock,fnoSelectedExpiry.ifBlank{null},force=true)}
    },LinearLayout.LayoutParams(-1,-2).apply{bottomMargin=dp(6)})
    card("LIVE DATA STATUS",fnoChainStatus.ifBlank{"Waiting for Upstox option-chain data."})
 
@@ -6444,6 +6481,7 @@ private fun cardButton(title:String,detail:String,click:()->Unit){
  private fun toast(s:String)=Toast.makeText(this,s,Toast.LENGTH_LONG).show()
  override fun onDestroy(){
   simulationWorker?.interrupt()
+  if(chainStoreDelegate.isInitialized())chainStore.close()
   super.onDestroy()
  }
  override fun onBackPressed(){
