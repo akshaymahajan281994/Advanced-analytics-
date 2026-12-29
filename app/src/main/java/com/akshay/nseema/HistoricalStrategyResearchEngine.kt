@@ -41,7 +41,8 @@ object HistoricalStrategyResearchEngine {
     val replay=runCatching{HistoricalOptionsReplayEngine.replay(sample.expiry,sample.timeframe,bars,sample.contracts,1,config.target,config.stop,config.hold)}.getOrNull()?:return@forEach
     val training=replay.trades.filter{it.entryTime<splitTime&&it.exitTime<splitTime}
     val trainByStrategy=training.groupBy{it.strategy}.mapValues{(_,trades)->metrics(trades)}
-    trainByStrategy.filterValues{it.first>=(if(sample.timeframe.equals("POSITIONAL",true))1 else 3)}.forEach{(strategy,m)->
+    // Require a meaningful training sample before selecting any structure.
+    trainByStrategy.filterValues{it.first>=3}.forEach{(strategy,m)->
      val score=m.second*0.7+m.third.coerceAtMost(4.0)*0.3
      candidates+=Candidate(strategy,config,score,replay)
     }
@@ -66,7 +67,7 @@ object HistoricalStrategyResearchEngine {
    Evidence(strategy,timeframe,agg.expiries,m[0].toInt(),m[3].toInt(),m[4].toInt(),m[5],m[1],m[2],m[6],m[7],verdict)
   }.sortedWith(compareByDescending<Evidence>{it.expectancy}.thenByDescending{it.profitFactor})
   return Report(evidence,selected,
-   "Walk-forward method: within each expiry, strategy selection uses only the first 70% of underlying history and completed replay trades. The selected structure and risk parameters are measured on trades entered in the later 30%. Intraday uses EMA20/50; positional uses EMA10/20 to respect the shorter life of expired contracts. Expiries with fewer than three training trades for every structure or no holdout trades are excluded. Results are multi-leg structure benchmarks, not calibrated probabilities. Execution marks are actual synchronized option OHLC closes with conservative missing-data handling and estimated friction.")
+   "Walk-forward method: within each expiry, strategy selection uses only the first 70% of underlying history and completed replay trades. The selected structure and risk parameters are measured on trades entered in the later 30%. Intraday uses EMA20/50; positional uses EMA10/20 to respect the shorter life of expired contracts. Structures with fewer than three completed training trades or no holdout trades are excluded for both timeframes. Results are multi-leg structure benchmarks, not calibrated probabilities. Execution marks are actual synchronized option OHLC closes with conservative missing-data handling and estimated friction.")
  }
 
  /** count, expectancy, PF, wins, losses, win rate, net, max drawdown */
