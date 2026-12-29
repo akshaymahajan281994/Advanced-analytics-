@@ -4,6 +4,7 @@ import org.json.JSONArray
 import java.util.Locale
 import kotlin.math.abs
 import kotlin.math.max
+import kotlin.math.min
 import kotlin.random.Random
 
 data class OptionsLeg(val right:String,val action:String,val strike:Double,val premium:Double,val lots:Int,val lotSize:Int)
@@ -163,7 +164,7 @@ data class OptionsRecommendation(
    val base=when{status.contains("breakout")||status.contains("breakdown")->88.0;status.contains("ready")->70.0;status.contains("detected")->55.0;status.contains("negated")||status.contains("invalidated")->15.0;else->null}
    if(base==null||direction==null)null else if(direction=="bullish")base else if(direction=="bearish")100.0-base else 50.0
   }
-  val factors=listOf(40 to chainScore,25 to technicalScore,15 to momentumScore,20 to patternScore).filter{it.second!=null}
+  val factors=listOf(40 to flowScore,25 to technicalScore,15 to momentumScore,20 to patternScore).filter{it.second!=null}
   val availableWeight=factors.sumOf{it.first}
   if(availableWeight==0)return emptyList()
   val directionalScore=factors.sumOf{it.first*it.second!!}/availableWeight
@@ -177,10 +178,10 @@ data class OptionsRecommendation(
    "Bullish"->listOf("Bull Call Debit Spread" to "Bullish directional structure with defined debit risk.","Bull Put Credit Spread" to "Bullish-to-neutral defined-risk credit structure.","Long Call" to "Directional bullish alternative; the full premium paid is at risk.")
    "Bearish"->listOf("Bear Put Debit Spread" to "Bearish directional structure with defined debit risk.","Bear Call Credit Spread" to "Bearish-to-neutral defined-risk credit structure.","Long Put" to "Directional bearish alternative; the full premium paid is at risk.")
    else->listOf(
-    "Iron Condor" to "Range-bound defined-risk structure; eligible only when regime and multi-leg historical evidence support it.",
-    "Iron Butterfly" to "Tighter range-bound defined-risk structure; eligible only when historical evidence supports it.",
-    "Long Straddle" to "Volatility-expansion structure; eligible only when its historical out-of-sample evidence passes the research gate.",
-    "Long Strangle" to "Lower-debit volatility-expansion structure; eligible only when its historical out-of-sample evidence passes the research gate."
+    "Iron Condor" to "Range-bound defined-risk structure; Not checked against historical evidence here; review separately.",
+    "Iron Butterfly" to "Tighter range-bound defined-risk structure; Not checked against historical evidence here; review separately.",
+    "Long Straddle" to "Volatility-expansion structure; Not checked against historical evidence here; review separately.",
+    "Long Strangle" to "Lower-debit volatility-expansion structure; Not checked against historical evidence here; review separately."
    )
   }
   fun marketRow(strike:Double,right:String):Side?{
@@ -207,7 +208,13 @@ data class OptionsRecommendation(
    val strategy=buildStrategy(name,chain,spot,lotSize,1)?:return@mapNotNull null
    if(!isEconomicallyViable(strategy))return@mapNotNull null
    val (liquidityPenalty,liquidityNote)=liquidity(strategy)
-   val score=(directionalScore-liquidityPenalty).toInt().coerceIn(0,100)
+   val conviction=when{
+    hasConflict->min(30.0,100.0-2*abs(directionalScore-50.0))
+    bias=="Bullish"->directionalScore
+    bias=="Bearish"->100.0-directionalScore
+    else->100.0-2*abs(directionalScore-50.0)
+   }
+   val score=(conviction-liquidityPenalty).toInt().coerceIn(0,100)
    val (maxProfit,maxLoss)=expiryExtrema(strategy)
    val rr=if(maxLoss<0&&maxProfit>0)maxProfit/abs(maxLoss) else 0.0
    val payoffNote="Expiry payoff · max profit "+(if(hasUnlimitedUpside(strategy))"unlimited" else String.format(Locale.US,"₹%,.0f",maxProfit))+
