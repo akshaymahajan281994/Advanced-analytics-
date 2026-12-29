@@ -27,7 +27,11 @@ object HistoricalOptionsReplayEngine {
     )
     private data class Quote(val open:Double,val high:Double,val low:Double,val close:Double)
     private data class PositionLeg(val right:String,val action:String,val strike:Double,val entry:Double,val quantity:Int,val lotSize:Int)
-    private data class Position(val name:String,val signal:String,val entryIndex:Int,val entrySpot:Double,val legs:List<PositionLeg>,val maxLoss:Double)
+    private data class Position(
+        val name:String,val signal:String,val entryIndex:Int,val entrySpot:Double,
+        val legs:List<PositionLeg>,val maxLoss:Double,
+        val lastMarks:MutableMap<String,Double> = legs.associate{(it.right+":"+it.strike) to it.entry}.toMutableMap()
+    )
 
     private fun ema(values:List<Double>,end:Int,period:Int):Double {
         if(end+1<period)return Double.NaN
@@ -80,9 +84,16 @@ object HistoricalOptionsReplayEngine {
         fun markAt(time:String):Map<String,Double> = contracts.mapNotNull{(key,series)->
             quote(series,time)?.close?.let{key to it}
         }.toMap()
+        var unpricedExits=0
+        var missingSynchronizedBars=0
         fun closePosition(position:Position,index:Int,reason:String,marks:Map<String,Double>,spotClose:Double){
-            val gross=pnl(position.legs,marks)
-            val exitLegs=position.legs.map{leg->LegFill(leg.right,leg.action,leg.strike,leg.entry,marks[leg.right+":"+leg.strike]?:leg.entry,leg.quantity)}
+            val exitMarks=position.legs.associate{leg->
+                val key=leg.right+":"+leg.strike
+                key to (marks[key]?:position.lastMarks[key]?:leg.entry)
+            }
+            if(position.legs.any{!marks.containsKey(it.right+":"+it.strike)})unpricedExits++
+            val gross=pnl(position.legs,exitMarks)
+            val exitLegs=position.legs.map{leg->LegFill(leg.right,leg.action,leg.strike,leg.entry,exitMarks.getValue(leg.right+":"+leg.strike),leg.quantity)}
             val friction=position.legs.sumOf{it.entry*it.quantity*it.lotSize}*0.0015*2.0
             val net=gross-friction
             val risk=position.maxLoss.coerceAtLeast(1.0)
@@ -106,7 +117,15 @@ object HistoricalOptionsReplayEngine {
             val stillOpen=mutableListOf<Position>()
             open.forEach{position->
                 val complete=position.legs.all{marks.containsKey(it.right+":"+it.strike)}
-                if(!complete){stillOpen+=position;return@forEach}
+                if(!complete){
+                    missingSynchronizedBars++
+                    val age=i-position.entryIndex
+                    if(i==underlying.lastIndex-1||age>=maxHoldBars){
+                        closePosition(position,i,"NO SYNCHRONIZED QUOTE · last available marks",emptyMap(),bar.close)
+                    }else stillOpen+=position
+                    return@forEach
+                }
+                position.lastMarks.putAll(marks.filterKeys{key->position.legs.any{it.right+":"+it.strike==key}})
                 val current=pnl(position.legs,marks)
                 val age=i-position.entryIndex
                 val adverse=mutableMapOf<String,Double>()
@@ -115,12 +134,12 @@ object HistoricalOptionsReplayEngine {
                     val key=leg.right+":"+leg.strike
                     adverse[key]=if(leg.action=="BUY")q.low else q.high
                 }
-                // Stop uses conservative adverse OHLC; target requires a confirmed close,
-                // avoiding optimistic assumptions that separate leg extremes happened together.
+                // Intrabar stop is evaluated at adverse leg extremes; target requires
+                // synchronized closing marks so different legs' highs are not combined.
                 val stopTouched=pnl(position.legs,adverse)<=-position.maxLoss*stopRiskMultiple
                 val targetTouched=current>=position.maxLoss*targetRiskMultiple
-                val reason=when{stopTouched->"STOP (conservative adverse OHLC)";targetTouched->"TARGET (favourable OHLC)";age>=maxHoldBars->"TIME EXIT";i==underlying.lastIndex-1->"END OF SAMPLE";else->null}
-                if(reason==null)stillOpen+=position else closePosition(position,i,reason,marks,bar.close)
+                val reason=when{stopTouched->"STOP · adverse OHLC";targetTouched->"TARGET · synchronized close";age>=maxHoldBars->"TIME EXIT";i==underlying.lastIndex-1->"END OF SAMPLE";else->null}
+                if(reason==null)stillOpen+=position else closePosition(position,i,reason,if(stopTouched)adverse else marks,bar.close)
             }
             open=stillOpen
             val prevFast=ema(spot,i-1,fastPeriod);val prevSlow=ema(spot,i-1,slowPeriod)
@@ -184,8 +203,9 @@ object HistoricalOptionsReplayEngine {
             val last=underlying.last()
             val marks=markAt(last.timestamp)
             open.toList().forEach{position->
-                if(position.legs.all{marks.containsKey(it.right+":"+it.strike)})
-                    closePosition(position,underlying.lastIndex,"END OF SAMPLE",marks,last.close)
+                closePosition(position,underlying.lastIndex,
+                    if(position.legs.all{marks.containsKey(it.right+":"+it.strike)})"END OF SAMPLE" else "NO SYNCHRONIZED QUOTE · last available marks",
+                    marks,last.close)
             }
         }
         val wins=completed.filter{it.pnl>0};val losses=completed.filter{it.pnl<0}
@@ -198,7 +218,7 @@ object HistoricalOptionsReplayEngine {
             append("Actual option candle coverage: ").append(contracts.size).append(" contracts · ")
             append(totalContractBars).append(" valid option candles · ").append(byTime.size)
                 .append(" timestamps with at least one option observation · ")
-            append(synchronizedBars).append(" underlying timestamps with at least two synchronized contracts. ")
+            append(synchronizedBars).append(" underlying timestamps with at least two synchronized contracts · missing synchronized position-bars ").append(missingSynchronizedBars).append(" · exits using last available marks ").append(unpricedExits).append(". ")
             if(completed.isEmpty())append("No complete synchronized signal/contract observations; no performance conclusion.")
             else append("Strategy signals use completed underlying timeframe-specific EMA cross events (20/50 intraday; 10/20 positional); OI/IV/Greeks are not backfilled.")
         }
