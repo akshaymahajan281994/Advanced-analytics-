@@ -2785,9 +2785,14 @@ private fun homeStockSearch(){
     ).firstOrNull(::samePattern)
     val confirmed=PatternScanAdapter.detect(setup.symbol,patternTimeframe,completed,0.0).firstOrNull(::samePattern)
     val lifecycleDetection=restorePatternGeometry(setup,completed.candles,patternTimeframe)?:confirmed?.detection
-    if(lifecycleDetection!=null&&completed.candles.isNotEmpty()){
+    val lifecycleEvents=if(lifecycleDetection!=null&&completed.candles.isNotEmpty()){
       recordPatternLifecycleHistory(patternUniverse,
       patternTimeframe,setup.symbol,lifecycleDetection,completed.candles,setup.tentativeTarget)
+    }else emptyList()
+    // Apply durable target-hit events to the cached setup as well as recording
+    // them, so a rediscovered confirmed pattern cannot remain active after target.
+    val lifecycleTargetAchieved=lifecycleEvents.any{
+     it.type==PatternEventLedger.EventType.TARGET_ACHIEVED
     }
     if(developing!=null) {
      val activeDetection=developing.detection
@@ -2821,7 +2826,7 @@ private fun homeStockSearch(){
        note=if(failedStatus=="Failed Breakout")
         "PATTERN NEGATED - a completed candle closed back below the original neckline."
        else "PATTERN NEGATED - a completed candle closed back above the original neckline."
-      ) else setup
+      ) else if(lifecycleTargetAchieved) setup.copy(targetLifecycleStatus="ACHIEVED") else setup
      } else {
       val d=confirmed.detection
       val status=when(d.status){ChartPatternEngine.Status.BREAKOUT->"Breakout";ChartPatternEngine.Status.BREAKDOWN->"Breakdown";ChartPatternEngine.Status.READY_TO_BREAK_OUT->"Ready to Break Out";ChartPatternEngine.Status.READY_TO_BREAK_DOWN->"Ready to Break Down";ChartPatternEngine.Status.FAILED_BREAKOUT,ChartPatternEngine.Status.FAILED_BREAKDOWN->"Negated"
@@ -2830,6 +2835,7 @@ private fun homeStockSearch(){
       val invalidation=when(d.direction){ChartPatternEngine.Direction.BULLISH->d.lowerBoundary;ChartPatternEngine.Direction.BEARISH->d.upperBoundary;else->0.0}
       refreshed[key]=setup.copy(status=status,neckline=boundary,ltp=d.latestClose,atr=d.atr,invalidationLevel=invalidation,
        candleConfirmedStatus=status.takeIf{it=="Breakout"||it=="Breakdown"},
+       targetLifecycleStatus=if(lifecycleTargetAchieved)"ACHIEVED" else setup.targetLifecycleStatus,
        note=if(status=="Negated") "PATTERN NEGATED - completed candle closed back through the breakout/breakdown neckline."
         else "COMPLETED CANDLE VALIDATED - lifecycle refreshed from completed OHLC data.")
      }
