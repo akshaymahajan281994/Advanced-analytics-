@@ -189,7 +189,7 @@ object FnoDecisionEngine {
         )
         val coverage = components.size
         val totalWeight = components.sumOf { it.first }
-        val score = if (totalWeight > 0) components.sumOf { it.first * it.second } / totalWeight else null
+        val score = if (totalWeight > 0 && coverage >= profile(horizon).minimumDirectionalCoverage) components.sumOf { it.first * it.second } / totalWeight else null
         val bullishVotes = components.count { it.second >= 58 }
         val bearishVotes = components.count { it.second <= 42 }
         val direction = when {
