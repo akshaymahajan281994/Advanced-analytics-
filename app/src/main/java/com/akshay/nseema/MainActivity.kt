@@ -5762,6 +5762,31 @@ private fun chartPatternsPage(){
    // Lifecycle explanations and simulation metrics belong on the detail page.
    body.addView(txt(patternTimeframe+" · "+(matchingSetup?.direction?:if(bullish)"Bullish" else "Bearish"),9f,muted(),true)
     .apply{setPadding(dp(47),dp(7),0,0);maxLines=1;ellipsize=android.text.TextUtils.TruncateAt.END})
+   matchingSetup?.let{setup->
+    val score=setup.qualityScore.coerceIn(0,100)
+    val grade=when{
+     score>=85->"EXCELLENT"
+     score>=75->"STRONG"
+     score>=65->"GOOD"
+     score>=50->"FAIR"
+     else->"WEAK"
+    }
+    val gradeColor=when{
+     score>=85->positive()
+     score>=75->blend(positive(),accent,0.25f)
+     score>=65->accent
+     score>=50->muted()
+     else->negative()
+    }
+    val qualityRow=LinearLayout(this).apply{orientation=0;gravity=Gravity.CENTER_VERTICAL;setPadding(dp(47),dp(6),0,0)}
+    qualityRow.addView(txt("QUALITY",8f,muted(),true))
+    qualityRow.addView(txt("$score/100",11f,gradeColor,true).apply{setPadding(dp(7),0,dp(5),0)})
+    qualityRow.addView(txt(grade,8f,gradeColor,true).apply{
+     setPadding(dp(7),dp(4),dp(7),dp(4))
+     background=GradientDrawable().apply{cornerRadius=dp(8).toFloat();setColor(blend(gradeColor,panel(),0.16f));setStroke(dp(1),gradeColor)}
+    })
+    body.addView(qualityRow)
+   }
    if((statusLabel=="Breakout"||statusLabel=="Breakdown")&&matchingSetup!=null){
     val p=matchingSetup
     val volumeText=if(p.confirmationVolume>0.0)String.format(Locale.US,"%,.0f",p.confirmationVolume) else "Unavailable"
