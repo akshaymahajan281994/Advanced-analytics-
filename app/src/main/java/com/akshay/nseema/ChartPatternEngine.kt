@@ -145,7 +145,7 @@ internal object ChartPatternEngine {
 
         addDoublePatterns(candles, pivots, candidates, timeframe)
         addHeadShoulders(candles, pivots, candidates)
-        addTriangleAndRectangle(candles, pivots, candidates)
+        addTriangleAndRectangle(candles, pivots, candidates, timeframe)
         addPriceActionPatterns(candles, pivots, candidates)
         addImpulseConsolidationPatterns(candles, pivots, candidates)
         addCupAndHandlePatterns(candles, pivots, candidates)
@@ -389,10 +389,12 @@ internal object ChartPatternEngine {
         }
     }
 
-    private fun addTriangleAndRectangle(bars: List<Candle>, pivots: List<SwingPoint>, out: MutableList<Candidate>) {
+    private fun addTriangleAndRectangle(bars: List<Candle>, pivots: List<SwingPoint>, out: MutableList<Candidate>, timeframe: String) {
         val atr = wilderAtr(bars, 14)
         if (atr <= 0.0) return
-        val tol = max(atr * 0.75, bars.last().close * 0.005)
+        // Share volatility-scaled tolerance between construction and validation.
+        val tol = max(atr * 0.35, bars.last().close * 0.003)
+        val minimumSpan = minimumTriangleSpanBars(timeframe)
         val found = mutableListOf<Candidate>()
         for (side in listOf(2, 3, 4)) {
             val p = confirmedPivots(bars, side).filter { it.index >= bars.lastIndex - 90 }
@@ -402,14 +404,25 @@ internal object ChartPatternEngine {
                 val start = w.first().index
                 val end = w.last().index
                 val span = end - start
-                if (span < 12) continue
+                if (span < minimumSpan) continue
                 val highs = w.filter { it.isHigh }
                 val lows = w.filter { !it.isHigh }
-                if (highs.size < 2 || lows.size < 2) continue
+                if (highs.size < 3 || lows.size < 3) continue
                 val up = fitLine(highs)
                 val lo = fitLine(lows)
+                // R² is meaningful for sloped boundaries. A flat ceiling/floor
+                // has almost no variance by design, so its ATR residual check below
+                // is the appropriate quality test instead.
+                if (abs(up.slope * span) > atr * 0.8 && up.rSquared < 0.70) continue
+                if (abs(lo.slope * span) > atr * 0.8 && lo.rSquared < 0.70) continue
                 if (highs.any { abs(it.price - up.at(it.index)) > tol } ||
                     lows.any { abs(it.price - lo.at(it.index)) > tol }) continue
+                val window = bars.subList(start, end + 1)
+                val boundaryBreaches = window.withIndex().count { (offset, candle) ->
+                    val index = start + offset
+                    candle.high > up.at(index) + tol || candle.low < lo.at(index) - tol
+                }
+                if (boundaryBreaches > max(1, window.size / 20)) continue
                 val upMove = up.slope * span
                 val loMove = lo.slope * span
                 val upFlat = abs(upMove) <= atr * 0.8
@@ -966,7 +979,7 @@ internal object ChartPatternEngine {
         if (!hasValidSwingOrder(c.type, s)) return false
         val span = c.end - c.start
         if (span < 8 || c.upper <= c.lower) return false
-        val tol = max(atr * 0.75, bars.last().close * 0.005)
+        val tol = max(atr * 0.35, bars.last().close * 0.003)
         return when (c.type) {
             PatternType.CUP_AND_HANDLE, PatternType.INVERSE_CUP_AND_HANDLE -> {
                 if (bars.size < cupMinimum || s.size != 3) return false
@@ -1033,7 +1046,18 @@ internal object ChartPatternEngine {
             PatternType.RISING_WEDGE, PatternType.FALLING_WEDGE,
             PatternType.RISING_CHANNEL, PatternType.FALLING_CHANNEL -> {
                 val highs=s.filter{it.isHigh}; val lows=s.filter{!it.isHigh}
-                if(highs.size<2 || lows.size<2) return false
+                val isTriangleOrRectangle = c.type in setOf(
+                    PatternType.ASCENDING_TRIANGLE, PatternType.DESCENDING_TRIANGLE,
+                    PatternType.SYMMETRICAL_TRIANGLE, PatternType.RECTANGLE
+                )
+                if (isTriangleOrRectangle) {
+                    if (highs.size < 3 || lows.size < 3 ||
+                        span < minimumTriangleSpanBars(timeframe)) return false
+                    if (abs(c.upperSlope * span) > atr * 0.8 &&
+                        fitLine(highs).rSquared < 0.70) return false
+                    if (abs(c.lowerSlope * span) > atr * 0.8 &&
+                        fitLine(lows).rSquared < 0.70) return false
+                } else if (highs.size < 2 || lows.size < 2) return false
                 val up=LineFit(c.upperSlope,c.upper-c.upperSlope*c.end,1.0)
                 val down=LineFit(c.lowerSlope,c.lower-c.lowerSlope*c.end,1.0)
                 val upperFlat=abs(c.upperSlope)*span<=atr*0.8
@@ -1043,6 +1067,15 @@ internal object ChartPatternEngine {
                 val geometryTolerance=max(atr*0.25,bars.last().close*0.002)
                 if(highs.any{abs(it.price-up.at(it.index))>geometryTolerance} ||
                     lows.any{abs(it.price-down.at(it.index))>geometryTolerance}) return false
+                if (isTriangleOrRectangle) {
+                    val window = bars.subList(c.start, c.end + 1)
+                    val breaches = window.withIndex().count { (offset, candle) ->
+                        val index = c.start + offset
+                        candle.high > up.at(index) + geometryTolerance ||
+                            candle.low < down.at(index) - geometryTolerance
+                    }
+                    if (breaches > max(1, window.size / 20)) return false
+                }
                 when(c.type) {
                     PatternType.ASCENDING_TRIANGLE -> upperFlat && down.slope*span>atr*0.8
                     PatternType.DESCENDING_TRIANGLE -> lowerFlat && up.slope*span< -atr*0.8
@@ -1480,6 +1513,16 @@ internal object ChartPatternEngine {
         timeframe.contains("2", ignoreCase = true) -> 18
         timeframe.contains("hour", ignoreCase = true) || timeframe.trim().lowercase(Locale.US) == "1h" -> 24
         else -> 15
+    }
+
+    private fun minimumTriangleSpanBars(timeframe: String): Int = when {
+        timeframe.contains("month", ignoreCase = true) -> 8
+        timeframe.contains("week", ignoreCase = true) -> 12
+        timeframe.contains("30", ignoreCase = true) ||
+            timeframe.contains("hour", ignoreCase = true) ||
+            timeframe.contains("min", ignoreCase = true) ||
+            timeframe.trim().lowercase(Locale.US) in setOf("1h", "2h", "4h") -> 20
+        else -> 20
     }
 
     private fun maxFormationAgeBars(timeframe: String): Int = when {

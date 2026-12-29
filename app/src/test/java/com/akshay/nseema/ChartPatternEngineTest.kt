@@ -866,5 +866,24 @@ class ChartPatternEngineTest {
             ChartPatternEngine.lifecycleStatus(ChartPatternEngine.Direction.NEUTRAL,
                 bars, 1, 109.8, 110.0, 90.0, 2.0, 110.0))
     }
+    @Test fun lowAmplitudeChoppyPriceActionDoesNotCreateTriangleOrRectangle() {
+        val rows = (0 until 110).map { i ->
+            val close = 100.0 + kotlin.math.sin(i / 2.0) * 0.18
+            ChartPatternEngine.Candle(
+                timestamp = 1_700_000_000_000L + i * 86_400_000L,
+                open = close, high = close + 0.08, low = close - 0.08,
+                close = close, volume = 1_000.0
+            )
+        }
+        val falseStructures = ChartPatternEngine.detect(rows).filter {
+            it.pattern in setOf(
+                ChartPatternEngine.PatternType.ASCENDING_TRIANGLE,
+                ChartPatternEngine.PatternType.DESCENDING_TRIANGLE,
+                ChartPatternEngine.PatternType.SYMMETRICAL_TRIANGLE,
+                ChartPatternEngine.PatternType.RECTANGLE
+            )
+        }
+        assertTrue("Small alternating noise must not qualify as a multi-touch structure", falseStructures.isEmpty())
+    }
 
 }
