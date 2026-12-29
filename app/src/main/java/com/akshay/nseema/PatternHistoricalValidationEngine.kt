@@ -21,9 +21,18 @@ internal object PatternHistoricalValidationEngine {
         val signalTimestamp: Long,
         val formationStartIndex: Int,
         val formationEndIndex: Int,
+        val qualityScore: Int,
         val outcome: Outcome,
         val barsToResolution: Int?
-    )
+    ) {
+        val scoreBucket: String get() = when (qualityScore.coerceIn(0, 100)) {
+            in 0..49 -> "0–49"
+            in 50..64 -> "50–64"
+            in 65..74 -> "65–74"
+            in 75..84 -> "75–84"
+            else -> "85–100"
+        }
+    }
 
     data class Metrics(
         val detections: Int,
@@ -35,6 +44,13 @@ internal object PatternHistoricalValidationEngine {
         val events: List<Event>
     )
 
+    data class ScoreCalibration(
+        val bucket: String, val signals: Int, val resolved: Int,
+        val favourable: Int, val adverse: Int, val ambiguousSameBar: Int, val unresolved: Int,
+        val observedPrecisionPct: Double?, val wilsonLowerPct: Double?,
+        val calibratedReliabilityScore: Int?, val status: String
+    )
+
     data class Report(
         val detectorVersion: Int,
         val splitIndex: Int,
@@ -42,6 +58,8 @@ internal object PatternHistoricalValidationEngine {
         val holdout: Metrics,
         val trainingByPattern: Map<ChartPatternEngine.PatternType, Metrics>,
         val holdoutByPattern: Map<ChartPatternEngine.PatternType, Metrics>,
+        val trainingByScoreBucket: Map<String, ScoreCalibration>,
+        val holdoutByScoreBucket: Map<String, ScoreCalibration>,
         val holdoutSufficient: Boolean,
         /** Same rule applied to every holdout candle, weighted by the signal direction mix. */
         val baselineHoldoutPrecisionPct: Double? = null
@@ -102,7 +120,8 @@ internal object PatternHistoricalValidationEngine {
                 )
                 events += Event(
                     detection.pattern, direction, signalIndex,
-                    candles[signalIndex].timestamp, start, end, outcome, bars
+                    candles[signalIndex].timestamp, start, end,
+                    detection.qualityScore.coerceIn(0, 100), outcome, bars
                 )
             }
             val processed = signalIndex - firstSignal + 1
@@ -121,10 +140,45 @@ internal object PatternHistoricalValidationEngine {
             holdout = metrics(holdout),
             trainingByPattern = training.groupBy { it.pattern }.mapValues { metrics(it.value) },
             holdoutByPattern = holdout.groupBy { it.pattern }.mapValues { metrics(it.value) },
+            trainingByScoreBucket = calibrate(training),
+            holdoutByScoreBucket = scoreDiagnostics(holdout),
             holdoutSufficient = holdout.size >= minimumHoldoutEvents,
             baselineHoldoutPrecisionPct =
                 baseline(candles, maxOf(split, firstSignal), lastSignal, horizonBars, holdout)
         )
+    }
+
+
+    private val scoreBuckets = listOf("0–49", "50–64", "65–74", "75–84", "85–100")
+    private fun calibrate(events: List<Event>): Map<String, ScoreCalibration> =
+        scoreBuckets.associateWith { bucket -> calibration(bucket, events.filter { it.scoreBucket == bucket }, true) }
+    private fun scoreDiagnostics(events: List<Event>): Map<String, ScoreCalibration> =
+        scoreBuckets.associateWith { bucket -> calibration(bucket, events.filter { it.scoreBucket == bucket }, false) }
+
+    private fun calibration(bucket: String, events: List<Event>, assignScore: Boolean): ScoreCalibration {
+        val favourable = events.count { it.outcome == Outcome.FAVOURABLE_FIRST }
+        val adverse = events.count { it.outcome == Outcome.ADVERSE_FIRST }
+        val ambiguous = events.count { it.outcome == Outcome.SAME_BAR }
+        val unresolved = events.count { it.outcome == Outcome.UNRESOLVED }
+        val resolved = favourable + adverse + ambiguous
+        val precision = if (resolved > 0) favourable * 100.0 / resolved else null
+        val lower = wilsonLowerBound(favourable, resolved)
+        val enough = resolved >= 30
+        return ScoreCalibration(bucket, events.size, resolved, favourable, adverse, ambiguous, unresolved,
+            precision, lower, if (assignScore && enough) lower?.toInt()?.coerceIn(0, 100) else null,
+            when { resolved == 0 -> "NO RESOLVED SAMPLE"; !enough -> "INSUFFICIENT · need 30 resolved"
+                assignScore -> "TRAINING CALIBRATED · Wilson lower bound"
+                else -> "UNSEEN HOLDOUT · evaluation only" })
+    }
+
+    private fun wilsonLowerBound(wins: Int, total: Int): Double? {
+        if (total <= 0) return null
+        val z = 1.959963984540054
+        val p = wins.toDouble() / total
+        val denominator = 1.0 + z * z / total
+        val center = p + z * z / (2.0 * total)
+        val margin = z * kotlin.math.sqrt(p * (1.0 - p) / total + z * z / (4.0 * total * total))
+        return ((center - margin) / denominator * 100.0).coerceIn(0.0, 100.0)
     }
 
     private fun resolve(

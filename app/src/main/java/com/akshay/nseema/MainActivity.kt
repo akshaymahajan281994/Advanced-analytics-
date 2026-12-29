@@ -3426,6 +3426,23 @@ private fun homeStockSearch(){
          .append(" · directional precision ")
          .append(m.directionalPrecisionPct?.let { String.format(Locale.US,"%.1f%%",it) } ?: "—")
        }
+
+       append("\n\nQUALITY SCORE CALIBRATION · TRAINING ONLY")
+       append("\nStructural Quality Score is unchanged. Reliability is separate and uses the 95% Wilson lower bound.")
+       historicalValidation.trainingByScoreBucket.values.forEach { row ->
+        append("\n").append(row.bucket).append(" · signals ").append(row.signals)
+         .append(" · resolved ").append(row.resolved).append(" · favourable ").append(row.favourable)
+         .append(" · adverse ").append(row.adverse).append(" · same-bar ").append(row.ambiguousSameBar)
+         .append(" · reliability ").append(row.calibratedReliabilityScore?.toString() ?: "NOT CALIBRATED")
+         .append(" · ").append(row.status)
+       }
+       append("\nUNSEEN HOLDOUT · evaluation only; never refitted")
+       historicalValidation.holdoutByScoreBucket.values.forEach { row ->
+        append("\n").append(row.bucket).append(" · resolved ").append(row.resolved)
+         .append(" · observed precision ").append(row.observedPrecisionPct?.let { String.format(Locale.US, "%.1f%%", it) } ?: "—")
+         .append(" · ").append(row.status)
+       }
+       append("\nA score bucket needs at least 30 resolved TRAINING events before a reliability score is assigned. Same-bar collisions count as failures.")
        append("\nATR-matched baseline holdout precision: ").append(historicalValidation.baselineHoldoutPrecisionPct?.let { String.format(Locale.US, "%.1f%%", it) } ?: "—")
        append("\nPrecision excludes same-bar and unresolved outcomes; results are historical diagnostics, not forecasts.")
        if (!historicalValidation.holdoutSufficient) append("\nWARNING: overall holdout sample is below the minimum; do not treat precision as reliable.")
