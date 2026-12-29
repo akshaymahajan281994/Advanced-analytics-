@@ -4081,6 +4081,19 @@ private fun homeStockSearch(){
   }
 
   private var fnoRowsContainer:LinearLayout?=null
+  private fun openFnoStock(stock:FnoEquity){
+   if(fnoSelectedStock?.symbol!=stock.symbol){
+    fnoChainRows=org.json.JSONArray()
+    fnoPreviousChainRows=null
+    fnoExpiries=emptyList()
+    fnoSelectedExpiry=""
+    fnoChainLoadedFor=""
+    fnoChainStatus=""
+   }
+   fnoSelectedStock=stock
+   render("F&O Stock")
+  }
+
   private fun renderFnoRows(stocks:List<FnoEquity>){
    val target=fnoRowsContainer?:return
    target.removeAllViews()
@@ -4096,8 +4109,8 @@ private fun homeStockSearch(){
     info.addView(txt(stock.symbol,12f,ink(),true))
     info.addView(txt("Lot size "+stock.lotSize+" · "+stock.expiries.size+" active expiries",9f,muted()))
     item.addView(info,LinearLayout.LayoutParams(0,-2,1f))
-    item.addView(btn("Options  ›",false){fnoSelectedStock=stock;render("F&O Stock")})
-    item.setOnClickListener{fnoSelectedStock=stock;render("F&O Stock")}
+    item.addView(btn("Options  ›",false){openFnoStock(stock)})
+    item.setOnClickListener{openFnoStock(stock)}
     target.addView(item,LinearLayout.LayoutParams(-1,-2).apply{bottomMargin=dp(6)})
    }
    if(filtered.size>250)target.addView(txt("Showing first 250 results. Use search to find another stock.",9f,muted()))
@@ -4118,6 +4131,11 @@ private fun homeStockSearch(){
      val previousSnapshot=prefs.getString(snapshotKey,null)
      if(rows.length()>0)prefs.edit().putString(snapshotKey,rows.toString()).putLong(snapshotKey+"_time",System.currentTimeMillis()).apply()
      runOnUiThread{
+      if(fnoSelectedStock?.symbol!=stock.symbol){
+       fnoChainLoading=false
+       if(page=="F&O Stock")render(page)
+       return@runOnUiThread
+      }
       fnoPreviousChainRows=previousSnapshot?.let{runCatching{org.json.JSONArray(it)}.getOrNull()}
       fnoExpiries=expiries;fnoSelectedExpiry=chosen;fnoChainRows=rows
       fnoChainLoadedFor=stock.symbol+"|"+chosen
@@ -4125,7 +4143,15 @@ private fun homeStockSearch(){
       fnoChainLoading=false;render("F&O Stock")
      }
     }catch(e:Exception){
-     runOnUiThread{fnoChainLoading=false;fnoChainStatus="Option chain unavailable: "+(e.message?:e.javaClass.simpleName).take(160);render("F&O Stock")}
+     runOnUiThread{
+      fnoChainLoading=false
+      if(fnoSelectedStock?.symbol==stock.symbol){
+       fnoChainRows=org.json.JSONArray()
+       fnoChainLoadedFor=stock.symbol+"|"+fnoSelectedExpiry
+       fnoChainStatus="Option chain unavailable: "+(e.message?:e.javaClass.simpleName).take(160)
+      }
+      if(page=="F&O Stock")render(page)
+     }
     }
    }
   }
@@ -4655,7 +4681,12 @@ private fun homeStockSearch(){
         val historicalSpot=referenceOi?.spotClose?.takeIf{it>0}?:historicalReference.close
         val referenceDate=referenceOi?.date?:historicalReference.timestamp.take(10)
         // Build a real expired-contract universe around the historical reference spot.
-        val replayStrikes=contracts.map{it.strike}.filter{it>0}.distinct().sortedBy{kotlin.math.abs(it-historicalSpot)}.take(5).sorted()
+        val lo=underlyingBars.minOf{it.low}
+        val hi=underlyingBars.maxOf{it.high}
+        val all=contracts.map{it.strike}.filter{it>0}.distinct().sorted()
+        val first=(all.indexOfLast{it<=lo}-2).coerceAtLeast(0)
+        val last=all.indexOfFirst{it>=hi}.let{if(it<0)all.lastIndex else (it+2).coerceAtMost(all.lastIndex)}
+        val replayStrikes=if(all.isEmpty())emptyList() else all.subList(first,last+1)
         val replayReports=mutableListOf<String>()
         for((interval,label) in listOf("30minute" to "INTRADAY","day" to "POSITIONAL")){ 
          updateProgress(expiryProgress(if(label=="INTRADAY")35 else 55),"Expiry "+(expiryIndex+1)+" / "+expiryBatch.size+" · "+expiry+" · "+contracts.size+" contracts · "+label+" replay")
