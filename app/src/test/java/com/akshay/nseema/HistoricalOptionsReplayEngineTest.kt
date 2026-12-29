@@ -10,7 +10,7 @@ class HistoricalOptionsReplayEngineTest {
     fun openPositionsSettleAtExpiryIntrinsicValue() {
         val start = LocalDate.parse("2024-01-01")
         val underlying = (0 until 90).map { index ->
-            val close = if (index < 50) 100.0 else 100.0 + (index - 49) * 0.8
+            val close = if (index < 60) 100.0 else 100.0 + (index - 59) * 0.8
             OptionCandle(
                 timestamp = start.plusDays(index.toLong()).toString() + "T15:30:00+05:30",
                 open = close,
