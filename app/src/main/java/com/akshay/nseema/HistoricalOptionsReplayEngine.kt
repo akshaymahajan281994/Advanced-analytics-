@@ -137,7 +137,7 @@ object HistoricalOptionsReplayEngine {
                 if(!complete){
                     missingSynchronizedBars++
                     val age=i-position.entryIndex
-                    if(i==underlying.lastIndex-1||age>=maxHoldBars){
+                    if(age>=maxHoldBars){
                         closePosition(position,i,"NO SYNCHRONIZED QUOTE · last available marks",emptyMap(),bar.close)
                     }else stillOpen+=position
                     return@forEach
@@ -155,7 +155,7 @@ object HistoricalOptionsReplayEngine {
                 // synchronized closing marks so different legs' highs are not combined.
                 val stopTouched=pnl(position.legs,adverse)<=-position.maxLoss*stopRiskMultiple
                 val targetTouched=current>=position.maxLoss*targetRiskMultiple
-                val reason=when{stopTouched->"STOP · adverse OHLC";targetTouched->"TARGET · synchronized close";age>=maxHoldBars->"TIME EXIT";i==underlying.lastIndex-1->"END OF SAMPLE";else->null}
+                val reason=when{stopTouched->"STOP · adverse OHLC";targetTouched->"TARGET · synchronized close";age>=maxHoldBars->"TIME EXIT";else->null}
                 if(reason==null)stillOpen+=position else closePosition(position,i,reason,if(stopTouched)adverse else marks,bar.close)
             }
             open=stillOpen
