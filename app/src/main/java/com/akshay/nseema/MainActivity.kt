@@ -5361,11 +5361,11 @@ private fun chartPatternsPage(){
          .header("Accept","application/json").header("Authorization","Bearer "+token).build())
         (0 until intraday.length()).mapNotNull{intraday.optJSONArray(it)}
        }else emptyList()
-       val developingRows=runCatching{
+       val developingCandleRows=runCatching{
         fetchDevelopingPatternRows(token,stock.instrumentKey,scanTimeframe,now)
        }.getOrDefault(emptyList())
        val (completedRows,openRows)=PatternScanAdapter.splitCompletedAndDevelopingRows(
-        historyRows,intradayRows+developingRows,scanTimeframe,now
+        historyRows,intradayRows+developingCandleRows,scanTimeframe,now
        )
        val candleBatch=PatternScanAdapter.parseCompletedRows(completedRows,System.currentTimeMillis())
        rejectedCandleRows+=candleBatch.rejectedRows
@@ -5490,7 +5490,8 @@ private fun chartPatternsPage(){
        // Upstox V3 intraday endpoint supplies the evolving current-session
        // candle. Weekly/monthly use the current unfinished period row from
        // their corresponding historical response.
-       val developingRows=fetchDevelopingPatternRows(token,stock.instrumentKey,scanTimeframe,now)
+       // Reuse the exact developing rows already separated from the merged candle feed.
+       val developingRows=openRows
        val provisional = PatternScanAdapter.detectDeveloping(
         stock.symbol,scanTimeframe,candleBatch,developingRows,now,0.0
        )
