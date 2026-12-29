@@ -42,9 +42,9 @@ class HistoricalOptionsReplayEngineTest {
             underlyingInput = underlying,
             contractInput = contracts,
             quantityLots = 1,
-            targetRiskMultiple = 10.0,
-            stopRiskMultiple = 10.0,
-            maxHoldBars = 100
+            targetRiskMultiple = 1000.0,
+            stopRiskMultiple = 1000.0,
+            maxHoldBars = 1000
         )
 
         assertFalse("Synthetic test should generate at least one EMA-cross trade", summary.trades.isEmpty())
