@@ -5349,13 +5349,25 @@ private fun chartPatternsPage(){
        val request=Request.Builder().url(url).header("Accept","application/json").header("Authorization","Bearer "+token).build()
        val arr=fetchPatternCandlesWithRetry(request)
        if(arr.length()==0)throw IllegalStateException("NO_DATA: zero candles")
+       val historyRows=(0 until arr.length()).mapNotNull{arr.optJSONArray(it)}
        val now=java.time.OffsetDateTime.now(java.time.ZoneId.of("Asia/Kolkata"))
-       // Candle history is the scan's analytical source. Avoid one extra LTP
-       // HTTP request per constituent; refresh all detected symbols in batches
-       // after the historical scan has completed.
-       val rows=(0 until arr.length()).mapNotNull{arr.optJSONArray(it)}
-        .filter{row->PatternTimeframeRules.isCompletedRow(row.optString(0),scanTimeframe,now)}
-       val candleBatch=PatternScanAdapter.parseCompletedRows(rows,System.currentTimeMillis())
+       // Match Stock Analysis candle construction exactly: merge historical and
+       // current-session timeframe candles, then separate completed from the
+       // developing candle using the shared NSE session/calendar rules.
+       val intradayRows=if(scanTimeframe in listOf("30 Min","1 Hour","2 Hour","4 Hour")){
+        val encodedKey=java.net.URLEncoder.encode(stock.instrumentKey,"UTF-8")
+        val intradayUrl="https://api.upstox.com/v3/historical-candle/intraday/"+encodedKey+"/"+unit+"/"+interval
+        val intraday=fetchPatternCandlesWithRetry(Request.Builder().url(intradayUrl)
+         .header("Accept","application/json").header("Authorization","Bearer "+token).build())
+        (0 until intraday.length()).mapNotNull{intraday.optJSONArray(it)}
+       }else emptyList()
+       val developingRows=runCatching{
+        fetchDevelopingPatternRows(token,stock.instrumentKey,scanTimeframe,now)
+       }.getOrDefault(emptyList())
+       val (completedRows,openRows)=PatternScanAdapter.splitCompletedAndDevelopingRows(
+        historyRows,intradayRows+developingRows,scanTimeframe,now
+       )
+       val candleBatch=PatternScanAdapter.parseCompletedRows(completedRows,System.currentTimeMillis())
        rejectedCandleRows+=candleBatch.rejectedRows
        duplicateCandleRows+=candleBatch.duplicateRows
        if(candleBatch.candles.size<ChartPatternEngine.MIN_HISTORY_BARS)shortHistory++
