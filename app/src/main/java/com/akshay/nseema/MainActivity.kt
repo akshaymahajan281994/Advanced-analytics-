@@ -5968,7 +5968,8 @@ private fun chartPatternsPage(){
     val reliabilityHeader=LinearLayout(this).apply{orientation=0;gravity=Gravity.CENTER_VERTICAL}
     reliabilityHeader.addView(txt("HISTORICAL RELIABILITY",8f,muted(),true),LinearLayout.LayoutParams(0,-2,1f))
     val checkingKey="pattern_reliability_checking_"+historicalKey
-    lateinit var checkButton:Button\n    checkButton=btn(if(prefs.getBoolean(checkingKey,false))"Checking…" else if(ownResolved>0)"Refresh" else "Check",ownResolved==0){
+    lateinit var checkButton:Button
+    checkButton=btn(if(prefs.getBoolean(checkingKey,false))"Checking…" else if(ownResolved>0)"Refresh" else "Check",ownResolved==0){
      if(prefs.getBoolean(checkingKey,false))return@btn
      val token=TokenVault.read(this@MainActivity)
      if(token.isNullOrBlank()){toast("Connect Upstox to check historical reliability.");return@btn}
