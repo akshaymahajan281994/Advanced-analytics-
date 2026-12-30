@@ -2943,9 +2943,9 @@ private fun homeStockSearch(){
        (p.candleConfirmedStatus?:p.status)=="Breakout"&&bullish->"BREAKOUT CONFIRMED · Status remains valid until a completed "+patternTimeframe+" candle closes back below the neckline."
        (p.candleConfirmedStatus?:p.status)=="Breakdown"&&!bullish->"BREAKDOWN CONFIRMED · Status remains valid until a completed "+patternTimeframe+" candle closes back above the neckline."
        liveStatus=="Detected"&&live>0.0&&p.neckline>0.0&&((bullish&&live>=p.neckline)||(!bullish&&live<=p.neckline))->"Intrabar trigger crossed · awaiting completed "+patternTimeframe+" candle confirmation."
-       liveStatus=="Detected"->"$event detected; live price is outside the 1.5% neckline window or awaits completed-candle confirmation."
-       liveStatus=="Ready to Break Out"->"$event is within 1.5% below the neckline; breakout is not yet confirmed."
-       liveStatus=="Ready to Break Down"->"$event is within 1.5% above the neckline; breakdown is not yet confirmed."
+       liveStatus=="Detected"->"$event detected; live price is outside the 1% neckline window or awaits completed-candle confirmation."
+       liveStatus=="Ready to Break Out"->"$event is within 1% below the neckline; breakout is not yet confirmed."
+       liveStatus=="Ready to Break Down"->"$event is within 1% above the neckline; breakdown is not yet confirmed."
        p.status=="Breakout"&&gap>0.005->"Historical bullish breakout remains confirmed. Current price is extended from the upper boundary; wait for a pullback."
        p.status=="Breakdown"&&gap>0.005->"Historical bearish breakdown remains confirmed. Current price is extended from the lower boundary; wait for a pullback."
        !valid->"$event remains historically confirmed, but current price does not satisfy fresh-entry levels."
@@ -4025,7 +4025,7 @@ private fun homeStockSearch(){
       readings+=OptionsIntelligenceEngine.TimeframeReading(frame.label,bias,score,batch.candles.last().timestamp.toString(),candles.size)
       if(frame.label=="Daily"){
        dailySnapshot=TechnicalIndicators.snapshot(candles)
-       val detections=PatternScanAdapter.detect(stock.symbol,"Daily",batch,close)
+       val detections=PatternScanAdapter.detect(stock.symbol,"Daily",batch,close,includeAwayFromTrigger=true)
        val chosen=detections.maxWithOrNull(compareBy<PatternScanAdapter.StockDetection>{
         when(it.detection.status){
          ChartPatternEngine.Status.BREAKOUT,ChartPatternEngine.Status.BREAKDOWN->4
@@ -6010,7 +6010,7 @@ private fun chartPatternsPage(){
    }
    val detected=qualityAndAgeFilteredSetups.filter{!it.pattern.startsWith("Candlestick ·",true)&&it.status=="Detected"}.sortedWith(compareByDescending<PatternTradeSetup>{it.signalTimestamp}.thenByDescending{it.qualityScore})
    if(detected.isNotEmpty()||patternCandidates.isNotEmpty()){
-    heading("Detected · Not Yet Classified","All currently valid formations, including those outside the 1.5% readiness band. Ready and confirmed signals remain separate. Quality is a structure score, not breakout probability.")
+    heading("Detected · Not Yet Classified","All currently valid formations, including those outside the 1% readiness band. Ready and confirmed signals remain separate. Quality is a structure score, not breakout probability.")
     detected.take(200).forEach{setup->
      val bullish=setup.direction.equals("Bullish",true)
      val price=setup.ltp?.takeIf{it.isFinite()&&it>0.0}
@@ -6021,7 +6021,7 @@ private fun chartPatternsPage(){
       price==null->"Neckline "+money(trigger)+" · latest price unavailable"
       distancePct==null->"Distance to neckline unavailable"
       distancePct<=1.0 && ((bullish&&price<trigger)||(!bullish&&price>trigger))->
-       String.format(Locale.US,"%.2f%% from %s neckline · within 1.5%% readiness band; status needs review",distancePct,if(bullish)"breakout" else "breakdown")
+       String.format(Locale.US,"%.2f%% from %s neckline · within 1%% readiness band; status needs review",distancePct,if(bullish)"breakout" else "breakdown")
       distancePct<=1.0->
        String.format(Locale.US,"Price has crossed the %s neckline by %.2f%% · check breakout/breakdown confirmation",if(bullish)"breakout" else "breakdown",distancePct)
       else->
