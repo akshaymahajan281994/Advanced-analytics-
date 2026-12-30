@@ -5496,41 +5496,7 @@ private fun chartPatternsPage(){
         historyRows,intradayRows+developingCandleRows,scanTimeframe,now
        )
        val candleBatch=PatternScanAdapter.parseCompletedRows(completedRows,System.currentTimeMillis())
-       // AUTOMATIC PATTERN RELIABILITY: replay every historical prefix for every
-       // stock in the selected universe/timeframe. This runs as part of Full Scan;
-       // users do not need to open Historical Simulation or select a pattern.
-       if(candleBatch.candles.size>=ChartPatternEngine.MIN_HISTORY_BARS){
-        try{
-         val automaticValidation=PatternHistoricalValidationEngine.replay(
-          candles=candleBatch.candles,
-          timeframe=scanTimeframe,
-          horizonBars=20,
-          trainingFraction=0.70,
-          minimumHoldoutEvents=30
-         )
-         automaticValidation.holdoutByPattern.forEach{(type,metrics)->
-          val favourable=metrics.favourableFirst
-          val adverse=metrics.adverseFirst
-          val sameBar=metrics.sameBar
-          val resolved=favourable+adverse+sameBar
-          if(resolved>0){
-           val precision=favourable.toDouble()/resolved*100.0
-           val reliabilityKey="pattern_hist_rel_"+stock.symbol.lowercase(Locale.US)+"_"+
-            scanTimeframe.lowercase(Locale.US).replace(" ","_")+"_"+type.name.lowercase(Locale.US)
-           prefs.edit().putString(reliabilityKey,JSONObject()
-            .put("precision",precision).put("resolved",resolved)
-            .put("favourable",favourable).put("adverse",adverse)
-            .put("sameBar",sameBar).put("signals",metrics.detections)
-            .put("source","AUTOMATIC_FULL_SCAN")
-            .put("updatedAt",System.currentTimeMillis()).toString()).apply()
-          }
-         }
-        }catch(validationError:Exception){
-         recordAppLog("Automatic pattern reliability · "+stock.symbol+" · "+scanTimeframe+" · "+
-          (validationError.message?:validationError.javaClass.simpleName))
-        }
-       }
-       rejectedCandleRows+=candleBatch.rejectedRows
+       // Historical reliability is intentionally excluded from the normal scan.\n       rejectedCandleRows+=candleBatch.rejectedRows
        duplicateCandleRows+=candleBatch.duplicateRows
        if(candleBatch.candles.size<ChartPatternEngine.MIN_HISTORY_BARS)shortHistory++
        // Discover valid structures independently of the active signal distance band.
@@ -5997,8 +5963,76 @@ private fun chartPatternsPage(){
     // Historical reliability typography follows the active palette in both light and dark mode.
     // Keep labels and evidence notes muted, primary figures on the theme text colour,
     // and use the palette accent only to distinguish the percentage itself.
-    val historicalBlock=LinearLayout(this).apply{orientation=1;setPadding(dp(47),dp(5),0,0)}
-    historicalBlock.addView(txt("HISTORICAL RELIABILITY",8f,muted(),true))
+    val historicalBlock=LinearLayout(this).apply{orientation=1;setPadding(dp(47),dp(7),0,0)}
+    val reliabilityHeader=LinearLayout(this).apply{orientation=0;gravity=Gravity.CENTER_VERTICAL}
+    reliabilityHeader.addView(txt("HISTORICAL RELIABILITY",8f,muted(),true),LinearLayout.LayoutParams(0,-2,1f))
+    val checkingKey="pattern_reliability_checking_"+historicalKey
+    val checkButton=btn(if(prefs.getBoolean(checkingKey,false))"Checking…" else if(ownResolved>0)"Refresh" else "Check",ownResolved==0){
+     if(prefs.getBoolean(checkingKey,false))return@btn
+     val token=TokenVault.read(this@MainActivity)
+     if(token.isNullOrBlank()){toast("Connect Upstox to check historical reliability.");return@btn}
+     val selectedUniverse=patternUniverse
+     val selectedTimeframe=patternTimeframe
+     val selectedSymbol=setup.symbol
+     val selectedPattern=setup.pattern
+     val selectedKey=historicalKey
+     val universeRows=runCatching{org.json.JSONArray(prefs.getString("universe_instruments_"+selectedUniverse,"[]")?:"[]")}.getOrNull()
+     var instrumentKey=""
+     if(universeRows!=null)for(i in 0 until universeRows.length()){
+      val row=universeRows.optJSONObject(i)?:continue
+      if(row.optString("symbol").equals(selectedSymbol,true)){instrumentKey=row.optString("instrument_key");break}
+     }
+     if(instrumentKey.isBlank()){toast("Instrument key not found. Run a full scan for this index first.");return@btn}
+     prefs.edit().putBoolean(checkingKey,true).apply()
+     checkButton.text="Checking…";checkButton.isEnabled=false
+     thread(name="PatternReliability-"+selectedSymbol){
+      try{
+       val (unit,interval)=timeframeSpec(selectedTimeframe)
+       val today=LocalDate.now(java.time.ZoneId.of("Asia/Kolkata"))
+       val from=PatternTimeframeRules.lookbackStart(selectedTimeframe,today).toString()
+       val encoded=java.net.URLEncoder.encode(instrumentKey,"UTF-8")
+       val url="https://api.upstox.com/v3/historical-candle/"+encoded+"/"+unit+"/"+interval+"/"+today+"/"+from
+       val request=Request.Builder().url(url).header("Accept","application/json").header("Authorization","Bearer "+token).build()
+       val historyRows=http.newCall(request).execute().use{response->
+        val responseBody=response.body?.string().orEmpty()
+        if(!response.isSuccessful)throw IllegalStateException("Historical data HTTP "+response.code)
+        val rows=JSONObject(responseBody).getJSONObject("data").getJSONArray("candles")
+        (0 until rows.length()).mapNotNull{rows.optJSONArray(it)}
+       }
+       if(historyRows.isEmpty())throw IllegalStateException("No historical candles returned")
+       val intradayRows=if(selectedTimeframe in listOf("30 Min","1 Hour","2 Hour","4 Hour")){
+        val intradayUrl="https://api.upstox.com/v3/historical-candle/intraday/"+encoded+"/"+unit+"/"+interval
+        http.newCall(Request.Builder().url(intradayUrl).header("Accept","application/json").header("Authorization","Bearer "+token).build()).execute().use{response->
+         val responseBody=response.body?.string().orEmpty()
+         if(!response.isSuccessful)throw IllegalStateException("Intraday data HTTP "+response.code)
+         val rows=JSONObject(responseBody).getJSONObject("data").getJSONArray("candles")
+         (0 until rows.length()).mapNotNull{rows.optJSONArray(it)}
+        }
+       }else emptyList()
+       val now=java.time.OffsetDateTime.now(java.time.ZoneId.of("Asia/Kolkata"))
+       val (completedRows,_)=PatternScanAdapter.splitCompletedAndDevelopingRows(historyRows,intradayRows,selectedTimeframe,now)
+       val batch=PatternScanAdapter.parseCompletedRows(completedRows,System.currentTimeMillis())
+       if(batch.candles.size<ChartPatternEngine.MIN_HISTORY_BARS)throw IllegalStateException("Insufficient completed candle history")
+       val type=ChartPatternEngine.PatternType.values().firstOrNull{it.name.replace('_',' ').equals(selectedPattern,true)}
+        ?:throw IllegalStateException("Pattern type mapping unavailable")
+       val replay=PatternHistoricalValidationEngine.replay(candles=batch.candles,timeframe=selectedTimeframe,horizonBars=20,trainingFraction=0.70,minimumHoldoutEvents=30)
+       val metrics=replay.holdoutByPattern[type]?:throw IllegalStateException("No historical occurrences found for this pattern")
+       val favourable=metrics.favourableFirst;val adverse=metrics.adverseFirst;val sameBar=metrics.sameBar
+       val resolved=favourable+adverse+sameBar
+       if(resolved==0)throw IllegalStateException("No resolved historical outcomes found")
+       val precision=favourable.toDouble()/resolved*100.0
+       prefs.edit().putString(selectedKey,JSONObject().put("precision",precision).put("resolved",resolved)
+        .put("favourable",favourable).put("adverse",adverse).put("sameBar",sameBar)
+        .put("signals",metrics.detections).put("source","ON_DEMAND_CARD")
+        .put("updatedAt",System.currentTimeMillis()).toString()).apply()
+       runOnUiThread{prefs.edit().putBoolean(checkingKey,false).apply();if(page=="Patterns")render("Patterns");toast("Historical reliability updated · "+selectedSymbol+" · "+selectedPattern)}
+      }catch(error:Exception){
+       runOnUiThread{prefs.edit().putBoolean(checkingKey,false).apply();if(page=="Patterns")render("Patterns");toast("Reliability check failed: "+(error.message?:error.javaClass.simpleName))}
+      }
+     }
+    }
+    reliabilityHeader.addView(checkButton)
+    historicalBlock.addView(reliabilityHeader)
     if(ownResolved>0){
      val ownLine=LinearLayout(this).apply{orientation=0;gravity=Gravity.CENTER_VERTICAL;setPadding(0,dp(3),0,0)}
      ownLine.addView(txt("STOCK · ",9f,ink(),true))
@@ -6007,7 +6041,7 @@ private fun chartPatternsPage(){
      historicalBlock.addView(ownLine)
      historicalBlock.addView(txt((ownAdverse+ownSameBar).toString()+" unsuccessful · "+evidenceLabel(ownResolved),8f,muted()))
     }else{
-     historicalBlock.addView(txt("STOCK · No resolved historical examples",8f,muted()).apply{setPadding(0,dp(3),0,0)})
+     historicalBlock.addView(txt("STOCK · Not checked yet · no reliability claim",8f,muted()).apply{setPadding(0,dp(3),0,0)})
     }
     if(pooledResolved>0){
      val pooledLine=LinearLayout(this).apply{orientation=0;gravity=Gravity.CENTER_VERTICAL;setPadding(0,dp(3),0,0)}
@@ -6017,7 +6051,7 @@ private fun chartPatternsPage(){
      historicalBlock.addView(pooledLine)
      historicalBlock.addView(txt((pooledAdverse+pooledSameBar).toString()+" unsuccessful · "+evidenceLabel(pooledResolved),8f,muted()))
     }else{
-     historicalBlock.addView(txt("POOLED NSE · No resolved historical examples",8f,muted()).apply{setPadding(0,dp(3),0,0)})
+     historicalBlock.addView(txt("POOLED NSE · No checked historical examples",8f,muted()).apply{setPadding(0,dp(3),0,0)})
     }
     body.addView(historicalBlock)
    }
