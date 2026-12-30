@@ -1545,9 +1545,9 @@ internal object ChartPatternEngine {
     const val MAX_FORMATION_AGE_BARS = 40
     const val MIN_HISTORY_BARS = 24
     fun maxReadyDistancePct(timeframe: String): Double = MAX_READY_DISTANCE_PCT
-    const val MAX_READY_DISTANCE_PCT = 1.5
+    const val MAX_READY_DISTANCE_PCT = 1.0
     // Engine-level eligibility: distant formations never enter scanner results.
-    const val MAX_DISPLAY_DISTANCE_PCT = 1.5
+    const val MAX_DISPLAY_DISTANCE_PCT = 1.0
 
     internal fun isDisplayEligible(
         status: Status,
