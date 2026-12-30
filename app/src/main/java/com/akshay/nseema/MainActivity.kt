@@ -5994,16 +5994,27 @@ private fun chartPatternsPage(){
      count<50->"Better sample"
      else->"Larger sample"
     }
+    // Historical reliability typography follows the active palette in both light and dark mode.
+    // Keep labels and evidence notes muted, primary figures on the theme text colour,
+    // and use the palette accent only to distinguish the percentage itself.
     val historicalBlock=LinearLayout(this).apply{orientation=1;setPadding(dp(47),dp(5),0,0)}
     historicalBlock.addView(txt("HISTORICAL RELIABILITY",8f,muted(),true))
     if(ownResolved>0){
-     historicalBlock.addView(txt("STOCK · "+String.format(Locale.US,"%.1f%%",ownReliability)+" · "+ownFavourable+" success / "+ownResolved+" resolved",9f,positive(),true).apply{setPadding(0,dp(3),0,0)})
+     val ownLine=LinearLayout(this).apply{orientation=0;gravity=Gravity.CENTER_VERTICAL;setPadding(0,dp(3),0,0)}
+     ownLine.addView(txt("STOCK · ",9f,ink(),true))
+     ownLine.addView(txt(String.format(Locale.US,"%.1f%%",ownReliability),9f,accent,true))
+     ownLine.addView(txt(" · "+ownFavourable+" success / "+ownResolved+" resolved",9f,ink(),true))
+     historicalBlock.addView(ownLine)
      historicalBlock.addView(txt((ownAdverse+ownSameBar).toString()+" unsuccessful · "+evidenceLabel(ownResolved),8f,muted()))
     }else{
      historicalBlock.addView(txt("STOCK · No resolved historical examples",8f,muted()).apply{setPadding(0,dp(3),0,0)})
     }
     if(pooledResolved>0){
-     historicalBlock.addView(txt("POOLED NSE · "+String.format(Locale.US,"%.1f%%",pooledReliability)+" · "+pooledFavourable+" success / "+pooledResolved+" resolved",9f,accent,true).apply{setPadding(0,dp(3),0,0)})
+     val pooledLine=LinearLayout(this).apply{orientation=0;gravity=Gravity.CENTER_VERTICAL;setPadding(0,dp(3),0,0)}
+     pooledLine.addView(txt("POOLED NSE · ",9f,ink(),true))
+     pooledLine.addView(txt(String.format(Locale.US,"%.1f%%",pooledReliability),9f,accent,true))
+     pooledLine.addView(txt(" · "+pooledFavourable+" success / "+pooledResolved+" resolved",9f,ink(),true))
+     historicalBlock.addView(pooledLine)
      historicalBlock.addView(txt((pooledAdverse+pooledSameBar).toString()+" unsuccessful · "+evidenceLabel(pooledResolved),8f,muted()))
     }else{
      historicalBlock.addView(txt("POOLED NSE · No resolved historical examples",8f,muted()).apply{setPadding(0,dp(3),0,0)})
