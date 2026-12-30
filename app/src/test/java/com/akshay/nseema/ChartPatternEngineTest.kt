@@ -109,7 +109,7 @@ class ChartPatternEngineTest {
         }
     }
 
-    @Test fun lifecycleUsesOnePercentNecklineWindowAndImmediateCandleConfirmation() {
+    @Test fun lifecycleUsesOnePointFivePercentNecklineWindowAndImmediateCandleConfirmation() {
         assertEquals(ChartPatternEngine.Status.DETECTED,
             ChartPatternEngine.classifyStatus(ChartPatternEngine.Direction.BULLISH, 98.0, 110.0, 90.0, 2.0, 100.0))
         assertEquals(ChartPatternEngine.Status.READY_TO_BREAK_OUT,
@@ -275,7 +275,7 @@ class ChartPatternEngineTest {
 
     @Test fun readinessThresholdIsOnePointFivePercentAcrossEverySupportedTimeframe() {
         listOf("30 Min", "60 Min", "1 Hour", "2 Hour", "4 Hour", "Daily", "Weekly", "Monthly").forEach {
-            assertEquals(1.0, ChartPatternEngine.maxReadyDistancePct(it), 0.0001)
+            assertEquals(1.5, ChartPatternEngine.maxReadyDistancePct(it), 0.0001)
         }
     }
 
@@ -292,7 +292,7 @@ class ChartPatternEngineTest {
         assertEquals(ChartPatternEngine.Status.READY_TO_BREAK_DOWN,
             ChartPatternEngine.liveStatus(daily, 100.8))
         assertEquals(ChartPatternEngine.Status.DETECTED,
-            ChartPatternEngine.liveStatus(daily, 101.01))
+            ChartPatternEngine.liveStatus(daily, 101.51))
         assertEquals(ChartPatternEngine.Status.READY_TO_BREAK_DOWN,
             ChartPatternEngine.liveStatus(daily, 99.9))
         val weekly = daily.copy(timeframe = "Weekly")
