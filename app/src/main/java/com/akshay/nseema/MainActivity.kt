@@ -5924,9 +5924,10 @@ private fun chartPatternsPage(){
     val qualityRow=LinearLayout(this).apply{orientation=0;gravity=Gravity.CENTER_VERTICAL;setPadding(dp(47),dp(6),0,0)}
     qualityRow.addView(txt("QUALITY",8f,muted(),true))
     qualityRow.addView(txt("$score/100",11f,gradeColor,true).apply{setPadding(dp(7),0,dp(5),0)})
-    qualityRow.addView(txt(grade,8f,gradeColor,true).apply{
+    val gradeBadgeBackground=blend(gradeColor,panel(),if(dark)0.28f else 0.16f)
+    qualityRow.addView(txt(grade,8f,contrastOn(gradeBadgeBackground),true).apply{
      setPadding(dp(7),dp(4),dp(7),dp(4))
-     background=GradientDrawable().apply{cornerRadius=dp(8).toFloat();setColor(blend(gradeColor,panel(),0.16f));setStroke(dp(1),gradeColor)}
+     background=GradientDrawable().apply{cornerRadius=dp(8).toFloat();setColor(gradeBadgeBackground);setStroke(dp(1),gradeColor)}
     })
     body.addView(qualityRow)
     val reliabilitySuffix=patternTimeframe.lowercase(Locale.US).replace(" ","_")+"_"+setup.pattern.lowercase(Locale.US).replace(" ","_")
