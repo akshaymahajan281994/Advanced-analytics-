@@ -27,7 +27,7 @@ class ChartPatternEngineTest {
         assertTrue(!ChartPatternEngine.isDisplayEligible(detected, bull, Double.NaN, 100.0))
     }
 
-    @Test fun onePercentEligibilityIsDirectionalAndLifecycleAware() {
+    @Test fun onePointFivePercentEligibilityIsDirectionalAndLifecycleAware() {
         val detected = ChartPatternEngine.Status.DETECTED
         val breakout = ChartPatternEngine.Status.BREAKOUT
         val breakdown = ChartPatternEngine.Status.BREAKDOWN
@@ -35,12 +35,12 @@ class ChartPatternEngineTest {
         val bull = ChartPatternEngine.Direction.BULLISH
         val bear = ChartPatternEngine.Direction.BEARISH
         assertTrue(ChartPatternEngine.isDisplayEligible(detected, bull, 99.0, 100.0))
-        assertTrue(!ChartPatternEngine.isDisplayEligible(detected, bull, 98.99, 100.0))
+        assertTrue(!ChartPatternEngine.isDisplayEligible(detected, bull, 98.49, 100.0))
         assertTrue(!ChartPatternEngine.isDisplayEligible(detected, bull, 100.5, 100.0))
         assertTrue(ChartPatternEngine.isDisplayEligible(breakout, bull, 100.9, 100.0))
         assertTrue(ChartPatternEngine.isDisplayEligible(breakout, bull, 101.01, 100.0))
         assertTrue(ChartPatternEngine.isDisplayEligible(detected, bear, 101.0, 100.0))
-        assertTrue(!ChartPatternEngine.isDisplayEligible(detected, bear, 101.01, 100.0))
+        assertTrue(!ChartPatternEngine.isDisplayEligible(detected, bear, 101.51, 100.0))
         assertTrue(!ChartPatternEngine.isDisplayEligible(detected, bear, 99.5, 100.0))
         assertTrue(ChartPatternEngine.isDisplayEligible(breakdown, bear, 99.1, 100.0))
         assertTrue(ChartPatternEngine.isDisplayEligible(breakdown, bear, 98.99, 100.0))
@@ -201,9 +201,9 @@ class ChartPatternEngineTest {
         ))
     }
 
-    @Test fun readinessThresholdIsOnePercentForAllTimeframes() {
+    @Test fun readinessThresholdIsOnePointFivePercentForAllTimeframes() {
         listOf("30 Min", "1 Hour", "2 Hour", "4 Hour", "Daily", "Weekly", "Monthly").forEach {
-            assertEquals(1.0, ChartPatternEngine.maxReadyDistancePct(it), 0.0001)
+            assertEquals(1.5, ChartPatternEngine.maxReadyDistancePct(it), 0.0001)
         }
     }
 
@@ -273,13 +273,13 @@ class ChartPatternEngineTest {
             ChartPatternEngine.Status.BREAKDOWN, ChartPatternEngine.Direction.BEARISH, 2.0, 0.0))
     }
 
-    @Test fun readinessThresholdIsOnePercentAcrossEverySupportedTimeframe() {
+    @Test fun readinessThresholdIsOnePointFivePercentAcrossEverySupportedTimeframe() {
         listOf("30 Min", "60 Min", "1 Hour", "2 Hour", "4 Hour", "Daily", "Weekly", "Monthly").forEach {
             assertEquals(1.0, ChartPatternEngine.maxReadyDistancePct(it), 0.0001)
         }
     }
 
-    @Test fun liveStatusUsesSameOnePercentWindowAndKeepsIntrabarCrossProvisional() {
+    @Test fun liveStatusUsesSameOnePointFivePercentWindowAndKeepsIntrabarCrossProvisional() {
         val base = ChartPatternEngine.detect(candles((0 until 80).map {
             100.0 + kotlin.math.sin(it / 3.0) * 5.0
         })).firstOrNull() ?: return
