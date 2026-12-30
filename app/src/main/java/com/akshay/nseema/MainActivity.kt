@@ -4645,9 +4645,10 @@ private fun homeStockSearch(){
    val context=fnoUnderlyingContext?.takeIf{fnoUnderlyingContextFor==stock.symbol}
    val researchStore=HistoricalResearchStore(this)
    val storedEvidence=runCatching{researchStore.bestEvidence(stock.symbol)}.getOrDefault(emptyList())
-   val validatedNames=storedEvidence.filter{it.expiries>=4&&it.trades>=20&&it.expectancy>0.0&&it.profitFactor>1.0&&it.verdict.startsWith("POSITIVE")}.map{it.strategy}.toSet()
+   val researchTimeframe=if((prefs.getString("fno_decision_horizon","INTRADAY")?: "INTRADAY")=="POSITIONAL")"POSITIONAL" else "INTRADAY"
+   val validatedKeys=storedEvidence.filter{it.expiries>=4&&it.trades>=20&&it.expectancy>0.0&&it.profitFactor>1.0&&it.verdict.startsWith("POSITIVE")}.map{it.timeframe+"|"+it.strategy}.toSet()
    val liveCandidates=OptionsIntelligenceEngine.recommend(chain,researchSpot,stock.lotSize,context)
-   val opportunities=liveCandidates.filter{it.name in validatedNames}
+   val opportunities=liveCandidates.filter{it.name in validatedKeys.mapNotNull{key->key.substringAfter("|", "").takeIf{key.startsWith(researchTimeframe+"|")}}}
    heading(stock.symbol+" · Options Research Lab","Automated market scan · Evidence-ranked opportunities")
    content.addView(btn("‹ Back to "+stock.symbol,true){render("F&O Stock")})
    val tabs=LinearLayout(this).apply{orientation=0;gravity=Gravity.CENTER}
@@ -4658,61 +4659,46 @@ private fun homeStockSearch(){
    content.addView(tabs)
    when(researchTab){
     0->{
-     card("HISTORICAL + LIVE STRATEGY SCAN",stock.symbol+" · Spot ₹"+money(researchSpot)+" · "+opportunities.size+" historically validated candidates · "+storedEvidence.size+" stored strategy records")
      if(opportunities.isEmpty()){
-      card("NO STRATEGY PASSED THE LIVE EVIDENCE GATE",
-       if(storedEvidence.isEmpty())"No completed multi-leg holdout evidence is stored yet. Run the historical research first."
-       else "The app has research results, but none currently meets every live qualification rule. This is not the same as having no research or no possible market setup. Review the measured results below; do not treat unqualified setups as validated trades.")
-      if(storedEvidence.isNotEmpty()){
-       card("RESEARCH RESULTS · NOT LIVE-QUALIFIED",
-        "These are the actual stored out-of-sample results. A strategy is promoted only when it has at least 4 expiry samples, 20 holdout trades, positive expectancy and profit factor above 1.")
-       storedEvidence.forEach{e->
-        val qualified=e.expiries>=4&&e.trades>=20&&e.expectancy>0.0&&e.profitFactor>1.0&&e.verdict.startsWith("POSITIVE")
-        card((if(qualified)"QUALIFIED · " else "NOT QUALIFIED · ")+e.strategy+" · "+e.timeframe,
-         e.expiries.toString()+" expiry samples · "+e.trades+" holdout trades · "+e.wins+" wins / "+e.losses+" losses"+
-         "\nWin rate "+String.format(Locale.US,"%.1f",e.winRate)+"% · Expectancy ₹"+money(e.expectancy)+
-         " · Profit factor "+(if(e.profitFactor.isInfinite())"∞" else String.format(Locale.US,"%.2f",e.profitFactor))+
-         "\nNet P&L ₹"+money(e.netPnl)+" · Max drawdown ₹"+money(e.maxDrawdown)+
-         "\n"+e.verdict)
-       }
-      }
-      if(liveCandidates.isNotEmpty()){
-       card("CURRENT MARKET SETUPS · WATCHLIST ONLY",
-        "These structures match the current chain and technical context, but have not passed the historical evidence gate. They are shown for review, not as validated recommendations.")
-       liveCandidates.take(4).forEach{op->
-        val legs=op.strategy.legs.joinToString(" · "){it.action+" "+it.right+" "+String.format(Locale.US,"%.0f",it.strike)}
-        card(op.name+" · "+op.bias,"Current evidence rank "+op.score+"/100 · "+legs+
-         "\n"+op.payoffNote+"\nNOT HISTORICALLY VALIDATED")
-       }
-      }
+      card("TRADE DECISION","NO · No "+researchTimeframe.toLowerCase(Locale.US)+" strategy passed historical validation.")
+      card("VALIDATION",""+storedEvidence.count{it.timeframe==researchTimeframe}+" "+researchTimeframe.toLowerCase(Locale.US)+" strategy records · "+researchStore.savedExpiryCount(stock.symbol)+" saved expiries.")
      }else{
-      opportunities.forEachIndexed{index,op->
-       val legs=op.strategy.legs.joinToString("  ·  "){it.action+" "+it.right+" "+String.format(Locale.US,"%.0f",it.strike)}
-       val selected=researchSelected?.name==op.name
-       card((index+1).toString()+". "+op.name+" · "+op.bias,
-        "Evidence rank "+op.score+"/100 · Coverage "+op.coveragePct+"%"+
-        "\n"+legs+
-        "\n"+op.payoffNote+
-        "\n"+op.liquidityNote+
-        "\n"+storedEvidence.filter{it.strategy==op.name}.joinToString("\n"){e->
-         e.timeframe+" · "+e.expiries+" expiries · "+e.trades+" holdout trades · win "+String.format(Locale.US,"%.1f",e.winRate)+"% · expectancy ₹"+money(e.expectancy)+" · PF "+String.format(Locale.US,"%.2f",e.profitFactor)+" · "+e.verdict
-        }+
-        "\n"+(if(selected)"SELECTED" else "Tap to build trade plan")) {
-         researchSelected=op;researchTab=2;render("Options Research Lab")
-        }
+      card("TRADE DECISION","YES · "+opportunities.size+" historically qualified "+researchTimeframe.toLowerCase(Locale.US)+" setup(s).")
+      opportunities.forEach{op->
+       val legs=op.strategy.legs.joinToString(" · "){it.action+" "+it.right+" "+String.format(Locale.US,"%.0f",it.strike)}
+       content.addView(btn(op.name+" · "+op.bias+"  ›",true){
+        researchSelected=op;researchTab=2;render("Options Research Lab")
+       })
+       card("QUALIFIED SETUP",legs+"\n"+op.payoffNote)
       }
      }
-     card("HOW TO READ THE RANK","The score ranks current option-flow, trend, momentum and pattern evidence. It is not a success probability. Conflicting signals are deliberately downgraded.")
-     card("SAVED MULTI-LEG RESEARCH",researchStore.savedExpiryCount(stock.symbol).toString()+" expiries · "+researchStore.savedCandleCount(stock.symbol)+" actual option candles stored locally. Only strategies with positive out-of-sample multi-leg evidence are eligible for live display.")
+     content.addView(btn("View validation details",false){
+      val details=storedEvidence.filter{it.timeframe==researchTimeframe}.joinToString("\n\n"){e->
+       e.strategy+"\n"+e.expiries+" expiries · "+e.trades+" holdout trades · win "+String.format(Locale.US,"%.1f",e.winRate)+"%"+
+       "\nExpectancy ₹"+money(e.expectancy)+" · PF "+(if(e.profitFactor.isInfinite())"∞" else String.format(Locale.US,"%.2f",e.profitFactor))+
+       "\n"+e.verdict
+      }
+      themedDialog().setTitle(researchTimeframe+" historical validation")
+       .setMessage(details.ifBlank{"No validation records are available. Download historical expiries first."})
+       .setPositiveButton("Close",null).show()
+     },LinearLayout.LayoutParams(-1,-2).apply{topMargin=dp(5)})
     }
     1->{
-     card("HISTORICAL RESEARCH DATABASE","Download actual expired option and underlying candles across up to 12 completed expiries. Data and validated results are saved locally on this device.")
+     val saved=researchStore.savedExpiryCount(stock.symbol)
+     val tested=storedEvidence.count{it.timeframe==researchTimeframe}
+     val pass=storedEvidence.any{it.timeframe==researchTimeframe&&it.expiries>=4&&it.trades>=20&&it.expectancy>0.0&&it.profitFactor>1.0&&it.verdict.startsWith("POSITIVE")}
+     card("HISTORICAL VALIDATION",if(pass)"YES · At least one "+researchTimeframe.toLowerCase(Locale.US)+" strategy passed." else "NO · No "+researchTimeframe.toLowerCase(Locale.US)+" strategy passed all rules.")
+     card("DATA STATUS",saved.toString()+" saved expiries · "+researchStore.savedCandleCount(stock.symbol)+" option candles · "+tested+" "+researchTimeframe.toLowerCase(Locale.US)+" strategy records.")
      content.addView(btn("Download + analyse historical expiries  ›",true){runOptionsHistoricalReview(stock,researchSpot)})
-     if(researchStore.savedExpiryCount(stock.symbol)>0)
-      content.addView(btn("Reanalyse saved historical data  ›",false){runSavedOptionsResearch(stock)})
-     card("MULTI-LEG WALK-FORWARD TEST","The engine compares debit spreads, credit spreads, long premium structures, Iron Condors and Iron Butterflies. Strategy selection uses the earlier 70% of each expiry; the later 30% is held out for evaluation.")
-     card("SAVED DATA",""+researchStore.savedExpiryCount(stock.symbol)+" expiries · "+researchStore.savedCandleCount(stock.symbol)+" actual option candles · "+storedEvidence.size+" strategy evidence records.")
-     card("LIVE SELECTION RULE","Only a strategy with at least 4 expiry samples, 20 holdout trades, positive expectancy and profit factor above 1 can qualify. Otherwise the app displays NO TRADE. Historical results are not guarantees.")
+     if(saved>0)content.addView(btn("Reanalyse saved historical data  ›",false){runSavedOptionsResearch(stock)})
+     content.addView(btn("View validation details",false){
+      val details=storedEvidence.filter{it.timeframe==researchTimeframe}.joinToString("\n\n"){e->
+       e.strategy+"\n"+e.expiries+" expiries · "+e.trades+" holdout trades · "+e.wins+" wins / "+e.losses+" losses"+
+       "\nExpectancy ₹"+money(e.expectancy)+" · PF "+(if(e.profitFactor.isInfinite())"∞" else String.format(Locale.US,"%.2f",e.profitFactor))+
+       "\n"+e.verdict
+      }
+      themedDialog().setTitle("Historical validation details").setMessage(details.ifBlank{"No results available yet."}).setPositiveButton("Close",null).show()
+     })
     }
     else->{
      val selected=researchSelected
