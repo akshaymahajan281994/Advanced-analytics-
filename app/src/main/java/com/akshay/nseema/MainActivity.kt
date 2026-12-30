@@ -5496,6 +5496,40 @@ private fun chartPatternsPage(){
         historyRows,intradayRows+developingCandleRows,scanTimeframe,now
        )
        val candleBatch=PatternScanAdapter.parseCompletedRows(completedRows,System.currentTimeMillis())
+       // AUTOMATIC PATTERN RELIABILITY: replay every historical prefix for every
+       // stock in the selected universe/timeframe. This runs as part of Full Scan;
+       // users do not need to open Historical Simulation or select a pattern.
+       if(candleBatch.candles.size>=ChartPatternEngine.MIN_HISTORY_BARS){
+        try{
+         val automaticValidation=PatternHistoricalValidationEngine.replay(
+          candles=candleBatch.candles,
+          timeframe=scanTimeframe,
+          horizonBars=20,
+          trainingFraction=0.70,
+          minimumHoldoutEvents=30
+         )
+         automaticValidation.holdoutByPattern.forEach{(type,metrics)->
+          val favourable=metrics.favourableFirst
+          val adverse=metrics.adverseFirst
+          val sameBar=metrics.sameBar
+          val resolved=favourable+adverse+sameBar
+          if(resolved>0){
+           val precision=favourable.toDouble()/resolved*100.0
+           val reliabilityKey="pattern_hist_rel_"+stock.symbol.lowercase(Locale.US)+"_"+
+            scanTimeframe.lowercase(Locale.US).replace(" ","_")+"_"+type.name.lowercase(Locale.US)
+           prefs.edit().putString(reliabilityKey,JSONObject()
+            .put("precision",precision).put("resolved",resolved)
+            .put("favourable",favourable).put("adverse",adverse)
+            .put("sameBar",sameBar).put("signals",metrics.detections)
+            .put("source","AUTOMATIC_FULL_SCAN")
+            .put("updatedAt",System.currentTimeMillis()).toString()).apply()
+          }
+         }
+        }catch(validationError:Exception){
+         recordAppLog("Automatic pattern reliability · "+stock.symbol+" · "+scanTimeframe+" · "+
+          (validationError.message?:validationError.javaClass.simpleName))
+        }
+       }
        rejectedCandleRows+=candleBatch.rejectedRows
        duplicateCandleRows+=candleBatch.duplicateRows
        if(candleBatch.candles.size<ChartPatternEngine.MIN_HISTORY_BARS)shortHistory++
