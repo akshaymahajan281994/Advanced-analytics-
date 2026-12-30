@@ -3367,13 +3367,13 @@ private fun homeStockSearch(){
     val monteCarlo=null
     runOnUiThread{
      // Persist every unseen holdout sample so evidence pools automatically across stocks.
-     // Keep stock-level evidence separate; cards prefer it once it reaches 30 directional outcomes.
+     // Keep stock-level evidence separate; cards display every available sample, including small samples.
      if(historicalValidation!=null){
       historicalValidation.holdoutByPattern.forEach{(type,metrics)->
        val favourable=metrics.favourableFirst
        val adverse=metrics.adverseFirst
        val sameBar=metrics.sameBar
-       val resolved=favourable+adverse
+       val resolved=favourable+adverse+sameBar
        val precision=if(resolved>0)favourable.toDouble()/resolved*100.0 else null
        val key="pattern_hist_rel_"+symbol.lowercase(Locale.US)+"_"+tf.lowercase(Locale.US).replace(" ","_")+"_"+type.name.lowercase(Locale.US)
        if(resolved>0 && precision!=null && precision.isFinite()){
@@ -5966,29 +5966,49 @@ private fun chartPatternsPage(){
     val reliabilitySuffix=patternTimeframe.lowercase(Locale.US).replace(" ","_")+"_"+setup.pattern.lowercase(Locale.US).replace(" ","_")
     val historicalKey="pattern_hist_rel_"+setup.symbol.lowercase(Locale.US)+"_"+reliabilitySuffix
     val ownHistorical=runCatching{prefs.getString(historicalKey,null)?.let{org.json.JSONObject(it)}}.getOrNull()
-    val ownResolved=ownHistorical?.optInt("resolved",0)?:0
+    val ownFavourable=ownHistorical?.optInt("favourable",0)?:0
+    val ownAdverse=ownHistorical?.optInt("adverse",0)?:0
+    val ownSameBar=ownHistorical?.optInt("sameBar",0)?:0
+    val ownResolved=ownFavourable+ownAdverse+ownSameBar
     var pooledFavourable=0
     var pooledAdverse=0
+    var pooledSameBar=0
     prefs.all.forEach{(key,value)->
      if(key.startsWith("pattern_hist_rel_")&&key.endsWith("_"+reliabilitySuffix)&&value is String){
       val sample=runCatching{org.json.JSONObject(value)}.getOrNull()
-      if(sample!=null){pooledFavourable+=sample.optInt("favourable",0);pooledAdverse+=sample.optInt("adverse",0)}
+      if(sample!=null){
+       pooledFavourable+=sample.optInt("favourable",0)
+       pooledAdverse+=sample.optInt("adverse",0)
+       pooledSameBar+=sample.optInt("sameBar",0)
+      }
      }
     }
-    val pooledResolved=pooledFavourable+pooledAdverse
-    val useOwn=ownHistorical!=null&&ownResolved>=30
-    val reliability=if(useOwn)ownHistorical?.optDouble("precision",Double.NaN)?:Double.NaN else if(pooledResolved>=30)pooledFavourable.toDouble()/pooledResolved*100.0 else Double.NaN
-    val evidenceCount=if(useOwn)ownResolved else pooledResolved
-    val historicalRow=LinearLayout(this).apply{orientation=0;gravity=Gravity.CENTER_VERTICAL;setPadding(dp(47),dp(5),0,0)}
-    historicalRow.addView(txt("HISTORICAL RELIABILITY",8f,muted(),true))
-    if(reliability.isFinite()){
-     val reliabilityColor=if(reliability>=60)positive() else if(reliability>=45)accent else negative()
-     historicalRow.addView(txt(String.format(Locale.US,"%.1f%%",reliability),11f,reliabilityColor,true).apply{setPadding(dp(7),0,dp(6),0)})
-     historicalRow.addView(txt("· $evidenceCount holdout examples · "+if(useOwn)"STOCK" else "POOLED NSE",8f,muted()))
-    }else{
-     historicalRow.addView(txt("NOT CALIBRATED · pooled $pooledResolved / 30",8f,muted(),true).apply{setPadding(dp(7),0,0,0)})
+    val pooledResolved=pooledFavourable+pooledAdverse+pooledSameBar
+    val ownReliability=if(ownResolved>0)ownFavourable.toDouble()/ownResolved*100.0 else Double.NaN
+    val pooledReliability=if(pooledResolved>0)pooledFavourable.toDouble()/pooledResolved*100.0 else Double.NaN
+    fun evidenceLabel(count:Int)=when{
+     count==0->"No historical sample"
+     count<10->"Very limited evidence"
+     count<20->"Limited evidence"
+     count<30->"Moderate evidence"
+     count<50->"Better sample"
+     else->"Larger sample"
     }
-    body.addView(historicalRow)
+    val historicalBlock=LinearLayout(this).apply{orientation=1;setPadding(dp(47),dp(5),0,0)}
+    historicalBlock.addView(txt("HISTORICAL RELIABILITY",8f,muted(),true))
+    if(ownResolved>0){
+     historicalBlock.addView(txt("STOCK · "+String.format(Locale.US,"%.1f%%",ownReliability)+" · "+ownFavourable+" success / "+ownResolved+" resolved",9f,positive(),true).apply{setPadding(0,dp(3),0,0)})
+     historicalBlock.addView(txt((ownAdverse+ownSameBar).toString()+" unsuccessful · "+evidenceLabel(ownResolved),8f,muted()))
+    }else{
+     historicalBlock.addView(txt("STOCK · No resolved historical examples",8f,muted()).apply{setPadding(0,dp(3),0,0)})
+    }
+    if(pooledResolved>0){
+     historicalBlock.addView(txt("POOLED NSE · "+String.format(Locale.US,"%.1f%%",pooledReliability)+" · "+pooledFavourable+" success / "+pooledResolved+" resolved",9f,accent,true).apply{setPadding(0,dp(3),0,0)})
+     historicalBlock.addView(txt((pooledAdverse+pooledSameBar).toString()+" unsuccessful · "+evidenceLabel(pooledResolved),8f,muted()))
+    }else{
+     historicalBlock.addView(txt("POOLED NSE · No resolved historical examples",8f,muted()).apply{setPadding(0,dp(3),0,0)})
+    }
+    body.addView(historicalBlock)
    }
    if((statusLabel=="Breakout"||statusLabel=="Breakdown")&&matchingSetup!=null){
     val p=matchingSetup
