@@ -5884,6 +5884,21 @@ private fun chartPatternsPage(){
    // Lifecycle explanations and simulation metrics belong on the detail page.
    body.addView(txt(patternTimeframe+" · "+(matchingSetup?.direction?:if(bullish)"Bullish" else "Bearish"),9f,muted(),true)
     .apply{setPadding(dp(47),dp(7),0,0);maxLines=1;ellipsize=android.text.TextUtils.TruncateAt.END})
+   val effectiveStatus=matchingSetup?.status?:statusLabel.orEmpty()
+   if(effectiveStatus=="Ready to Break Out"||effectiveStatus=="Ready to Break Down"){
+    val neckline=trigger.takeIf{it.isFinite()&&it>0.0}
+    val marketPrice=ltp.takeIf{it.isFinite()&&it>0.0}
+    if(neckline!=null&&marketPrice!=null){
+     val distancePct=(kotlin.math.abs(neckline-marketPrice)/neckline)*100.0
+     val directionText=if(effectiveStatus=="Ready to Break Out")"below neckline" else "above neckline"
+     val distanceText=String.format(Locale.US,"%.2f%% %s · LTP ₹%.2f / Neckline ₹%.2f",distancePct,directionText,marketPrice,neckline)
+     body.addView(txt("NECKLINE DISTANCE  "+distanceText,9f,accent,true)
+      .apply{setPadding(dp(47),dp(5),0,0);maxLines=2})
+    }else{
+     body.addView(txt("NECKLINE DISTANCE  Unavailable",9f,muted(),true)
+      .apply{setPadding(dp(47),dp(5),0,0)})
+    }
+   }
    matchingSetup?.let{setup->
     val score=setup.qualityScore.coerceIn(0,100)
     val grade=when{
