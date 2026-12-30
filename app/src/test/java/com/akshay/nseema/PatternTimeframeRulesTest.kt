@@ -19,9 +19,9 @@ class PatternTimeframeRulesTest {
         assertEquals("months", PatternTimeframeRules.cacheUnit("Monthly"))
     }
 
-    @Test fun readinessWindowIsOnePercentForEverySupportedTimeframe() {
+    @Test fun readinessWindowIsOnePointFivePercentForEverySupportedTimeframe() {
         listOf("30 Min", "1 Hour", "60 Min", "2 Hour", "4 Hour", "Daily", "Weekly", "Monthly").forEach {
-            assertEquals(1.0, ChartPatternEngine.maxReadyDistancePct(it), 0.0)
+            assertEquals(1.5, ChartPatternEngine.maxReadyDistancePct(it), 0.0)
         }
     }
 
