@@ -405,8 +405,33 @@ internal object ChartPatternEngine {
                 val end = w.last().index
                 val span = end - start
                 if (span < minimumSpan) continue
-                val highs = w.filter { it.isHigh }
-                val lows = w.filter { !it.isHigh }
+                // Correct incomplete pivot selection before classifying the structure.
+                // A candle with a materially higher high / lower low inside the candidate
+                // window must become an anchor candidate instead of being silently ignored.
+                val corrected = w.toMutableList()
+                repeat(4) {
+                    val currentHighs = corrected.filter { it.isHigh }
+                    val currentLows = corrected.filter { !it.isHigh }
+                    if (currentHighs.size < 2 || currentLows.size < 2) return@repeat
+                    val currentUpper = fitLine(currentHighs)
+                    val currentLower = fitLine(currentLows)
+                    val missingHigh = (start..end).asSequence()
+                        .filter { index -> corrected.none { it.index == index && it.isHigh } }
+                        .map { index -> SwingPoint(index, bars[index].high, true, index) }
+                        .filter { point -> point.price > currentUpper.at(point.index) + tol }
+                        .maxByOrNull { it.price - currentUpper.at(it.index) }
+                    val missingLow = (start..end).asSequence()
+                        .filter { index -> corrected.none { it.index == index && !it.isHigh } }
+                        .map { index -> SwingPoint(index, bars[index].low, false, index) }
+                        .filter { point -> point.price < currentLower.at(point.index) - tol }
+                        .minByOrNull { it.price - currentLower.at(it.index) }
+                    if (missingHigh == null && missingLow == null) return@repeat
+                    missingHigh?.let { corrected += it }
+                    missingLow?.let { corrected += it }
+                }
+                val structuralSwings = corrected.distinctBy { it.index to it.isHigh }.sortedBy { it.index }
+                val highs = structuralSwings.filter { it.isHigh }
+                val lows = structuralSwings.filter { !it.isHigh }
                 if (highs.size < 2 || lows.size < 2) continue
                 val up = fitLine(highs)
                 val lo = fitLine(lows)
@@ -415,8 +440,10 @@ internal object ChartPatternEngine {
                 // is the appropriate quality test instead.
                 if (abs(up.slope * span) > atr * 0.8 && up.rSquared < 0.70) continue
                 if (abs(lo.slope * span) > atr * 0.8 && lo.rSquared < 0.70) continue
-                if (highs.any { abs(it.price - up.at(it.index)) > tol } ||
-                    lows.any { abs(it.price - lo.at(it.index)) > tol }) continue
+                // If material extremes remain outside after re-anchoring, the
+                // candidate is structurally inconsistent and must be rejected.
+                if (highs.any { it.price > up.at(it.index) + tol } ||
+                    lows.any { it.price < lo.at(it.index) - tol }) continue
                 val window = bars.subList(start, end + 1)
                 // Wicks may briefly probe a boundary in a valid formation.
                 // Reject repeated candle-body closes outside the structure instead.
@@ -449,7 +476,7 @@ internal object ChartPatternEngine {
                     Direction.BEARISH -> lo.at(end)
                     Direction.NEUTRAL -> null
                 }
-                found += Candidate(type, dir, start, end, up.at(end), lo.at(end), neck, w, up.slope, lo.slope)
+                found += Candidate(type, dir, start, end, up.at(end), lo.at(end), neck, structuralSwings, up.slope, lo.slope)
             }
         }
         found.groupBy { it.type }.values.forEach { group ->
