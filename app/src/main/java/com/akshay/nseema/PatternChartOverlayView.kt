@@ -59,6 +59,7 @@ internal class PatternChartOverlayView(
         @Volatile var showEma20 = true
         @Volatile var showEma50 = true
         @Volatile var showEma100 = true
+        @Volatile var showEma200 = true
     }
     private fun emaSeries(period: Int): List<Double> {
         if (candles.isEmpty()) return emptyList()
@@ -229,12 +230,13 @@ internal class PatternChartOverlayView(
             val chipBottom = 84f*d
             if (event.y in chipTop..chipBottom && event.x in left..right) {
                 val gap = 5f*d
-                val chipWidth = (right-left-2f*gap)/3f
-                val index = ((event.x-left)/(chipWidth+gap)).toInt().coerceIn(0,2)
+                val chipWidth = (right-left-3f*gap)/4f
+                val index = ((event.x-left)/(chipWidth+gap)).toInt().coerceIn(0,3)
                 when(index) {
                     0 -> showEma20 = !showEma20
                     1 -> showEma50 = !showEma50
                     2 -> showEma100 = !showEma100
+                    3 -> showEma200 = !showEma200
                 }
                 invalidate()
                 performClick()
@@ -312,8 +314,8 @@ internal class PatternChartOverlayView(
             ChartPatternEngine.PatternType.DOUBLE_BOTTOM -> {
                 rawLevels += Level(detection.neckline ?: detection.upperBoundary, "Neckline", violet, true)
             }
-            ChartPatternEngine.PatternType.HEAD_AND_SHOULDERS -> rawLevels += Level(detection.neckline ?: detection.lowerBoundary, "Neckline", violet, true)
-            ChartPatternEngine.PatternType.INVERSE_HEAD_AND_SHOULDERS -> rawLevels += Level(detection.neckline ?: detection.upperBoundary, "Neckline", violet, true)
+            ChartPatternEngine.PatternType.HEAD_AND_SHOULDERS,
+            ChartPatternEngine.PatternType.INVERSE_HEAD_AND_SHOULDERS -> { /* Draw neckline through confirmed pivots below. */ }
             ChartPatternEngine.PatternType.DESCENDING_TRIANGLE,
             ChartPatternEngine.PatternType.ASCENDING_TRIANGLE,
             ChartPatternEngine.PatternType.SYMMETRICAL_TRIANGLE,
@@ -333,10 +335,12 @@ internal class PatternChartOverlayView(
         val ema20 = emaSeries(20)
         val ema50 = emaSeries(50)
         val ema100 = emaSeries(100)
+        val ema200 = emaSeries(200)
         val visibleEmaPrices = buildList {
             if (showEma20) addAll((firstIndex..windowEnd).mapNotNull { ema20.getOrNull(it) })
             if (showEma50) addAll((firstIndex..windowEnd).mapNotNull { ema50.getOrNull(it) })
             if (showEma100) addAll((firstIndex..windowEnd).mapNotNull { ema100.getOrNull(it) })
+            if (showEma200) addAll((firstIndex..windowEnd).mapNotNull { ema200.getOrNull(it) })
         }
         val minPrice = min(livePrice, min(visible.minOf { it.low }, min(rawLevels.minOfOrNull { it.price } ?: visible.minOf { it.low }, visibleEmaPrices.minOrNull() ?: visible.minOf { it.low })))
         val maxPrice = max(livePrice, max(visible.maxOf { it.high }, max(rawLevels.maxOfOrNull { it.price } ?: visible.maxOf { it.high }, visibleEmaPrices.maxOrNull() ?: visible.maxOf { it.high })))
@@ -374,11 +378,12 @@ internal class PatternChartOverlayView(
         val emaChipTop = 61f*d
         val emaChipBottom = 84f*d
         val chipGap = 5f*d
-        val chipWidth = (right-left-2f*chipGap)/3f
+        val chipWidth = (right-left-3f*chipGap)/4f
         val emaChipItems = listOf(
             Triple("EMA 20", Color.rgb(190,75,245), showEma20 to ema20.lastOrNull()),
             Triple("EMA 50", Color.rgb(35,145,245), showEma50 to ema50.lastOrNull()),
-            Triple("EMA 100", Color.rgb(255,150,35), showEma100 to ema100.lastOrNull())
+            Triple("EMA 100", Color.rgb(255,150,35), showEma100 to ema100.lastOrNull()),
+            Triple("EMA 200", Color.rgb(40,190,145), showEma200 to ema200.lastOrNull())
         )
         emaChipItems.forEachIndexed { index, item ->
             val chipLeft = left + index*(chipWidth+chipGap)
@@ -455,6 +460,7 @@ internal class PatternChartOverlayView(
         if (showEma20) drawEma(ema20, Color.rgb(190,75,245))
         if (showEma50) drawEma(ema50, Color.rgb(35,145,245))
         if (showEma100) drawEma(ema100, Color.rgb(255,150,35))
+        if (showEma200) drawEma(ema200, Color.rgb(40,190,145))
 
         // Current completed close is highlighted independently from the pattern trigger.
         val lastCandle = visible.last()
@@ -793,9 +799,33 @@ internal class PatternChartOverlayView(
             else -> Unit
         }
 
-        // Highlight a narrow trigger band around the neckline; the dashed
-        // centre line remains the exact reference level.
-        detection.neckline?.let { trigger ->
+        // Draw the H&S neckline through its two actual internal pivots and project it.
+        val isHs = detection.pattern == ChartPatternEngine.PatternType.HEAD_AND_SHOULDERS ||
+            detection.pattern == ChartPatternEngine.PatternType.INVERSE_HEAD_AND_SHOULDERS
+        val anchors = if (isHs && detection.swingPoints.size >= 5)
+            detection.swingPoints.sortedBy { it.index }.let { listOf(it[1], it[3]) } else emptyList()
+        var displayedNeckline = detection.neckline
+        if (anchors.size == 2) {
+            val a = anchors[0]
+            val b = anchors[1]
+            val slope = (b.price-a.price)/(b.index-a.index).toDouble()
+            val projected = b.price+slope*(candles.lastIndex-b.index).coerceAtLeast(0)
+            displayedNeckline = projected.takeIf { it.isFinite() && it > 0.0 } ?: detection.neckline
+            val path = Path().apply {
+                moveTo(x(a.index),y(a.price))
+                lineTo(x(b.index),y(b.price))
+                lineTo(x(candles.lastIndex),y(displayedNeckline ?: b.price))
+            }
+            paint.color = violet
+            paint.style = Paint.Style.STROKE
+            paint.strokeWidth = 2.4f*d
+            paint.pathEffect = android.graphics.DashPathEffect(floatArrayOf(7f*d,4f*d),0f)
+            canvas.drawPath(path,paint)
+            paint.pathEffect = null
+            paint.style = Paint.Style.FILL
+            listOf(a,b).forEach { canvas.drawCircle(x(it.index),y(it.price),3.5f*d,paint) }
+        }
+        displayedNeckline?.let { trigger ->
             val band = max(detection.atr * 0.16, trigger * 0.0008)
             val bandTop = y(trigger + band)
             val bandBottom = y(trigger - band)
@@ -816,7 +846,7 @@ internal class PatternChartOverlayView(
         }
         // Show the exact neckline value in the right-hand price rail as well
         // as its horizontal chart line, so users can read the trigger precisely.
-        detection.neckline?.takeIf { it.isFinite() && it > 0.0 }?.let { neckline ->
+        displayedNeckline?.takeIf { it.isFinite() && it > 0.0 }?.let { neckline ->
             val rawY = y(neckline)
             val chipHeight = 17f*d
             val minY = top + chipHeight/2f
