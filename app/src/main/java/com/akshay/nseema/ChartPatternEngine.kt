@@ -369,6 +369,12 @@ internal object ChartPatternEngine {
             val neckMean = (neckLeft + neckRight) / 2.0
             val neckSlopePct = abs(neckRight - neckLeft) / neckMean
             if (neckSlopePct > 0.035) continue
+            val necklineAnchorsValid = if (isTop) {
+                neckLeft < left - atr * 0.20 && neckRight < right - atr * 0.20
+            } else {
+                neckLeft > left + atr * 0.20 && neckRight > right + atr * 0.20
+            }
+            if (!necklineAnchorsValid) continue
             // The trigger is the neckline projected to the latest candle,
             // not the midpoint of two historical reactions. This keeps
             // readiness and breakout classification correct for sloped necklines.
