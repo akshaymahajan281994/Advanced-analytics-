@@ -330,9 +330,9 @@ internal class PatternChartOverlayView(
         // Include the independent live quote in the scale. Otherwise a sharp
         // move away from the historical candle range can push its price tag
         // outside the chart and make the current-price/neckline gap look hidden.
-        val ema20 = if (showEma20) emaSeries(20) else emptyList()
-        val ema50 = if (showEma50) emaSeries(50) else emptyList()
-        val ema100 = if (showEma100) emaSeries(100) else emptyList()
+        val ema20 = emaSeries(20)
+        val ema50 = emaSeries(50)
+        val ema100 = emaSeries(100)
         val visibleEmaPrices = buildList {
             if (showEma20) addAll((firstIndex..windowEnd).mapNotNull { ema20.getOrNull(it) })
             if (showEma50) addAll((firstIndex..windowEnd).mapNotNull { ema50.getOrNull(it) })
@@ -375,26 +375,31 @@ internal class PatternChartOverlayView(
         val emaChipBottom = 84f*d
         val chipGap = 5f*d
         val chipWidth = (right-left-2f*chipGap)/3f
-        listOf(
-            Triple("EMA 20", Color.rgb(190,75,245), showEma20),
-            Triple("EMA 50", Color.rgb(35,145,245), showEma50),
-            Triple("EMA 100", Color.rgb(255,150,35), showEma100)
-        ).forEachIndexed { index, item ->
+        val emaChipItems = listOf(
+            Triple("EMA 20", Color.rgb(190,75,245), showEma20 to ema20.lastOrNull()),
+            Triple("EMA 50", Color.rgb(35,145,245), showEma50 to ema50.lastOrNull()),
+            Triple("EMA 100", Color.rgb(255,150,35), showEma100 to ema100.lastOrNull())
+        )
+        emaChipItems.forEachIndexed { index, item ->
             val chipLeft = left + index*(chipWidth+chipGap)
             val rect = RectF(chipLeft,emaChipTop,chipLeft+chipWidth,emaChipBottom)
-            paint.color = if(item.third) mixColor(item.second,palette.card,0.78f) else palette.background
+            val enabled = item.third.first
+            val latestValue = item.third.second
+            paint.color = if(enabled) mixColor(item.second,palette.card,0.78f) else palette.background
             paint.style = Paint.Style.FILL
             canvas.drawRoundRect(rect,6f*d,6f*d,paint)
-            paint.color = if(item.third) item.second else palette.divider
+            paint.color = if(enabled) item.second else palette.divider
             paint.style = Paint.Style.STROKE
             paint.strokeWidth = 1.1f*d
             canvas.drawRoundRect(rect,6f*d,6f*d,paint)
             paint.style = Paint.Style.FILL
-            labelPaint.color = if(item.third) item.second else muted
-            labelPaint.textSize = 8f*d
+            labelPaint.color = if(enabled) item.second else muted
+            labelPaint.textSize = 7.2f*d
             labelPaint.typeface = android.graphics.Typeface.create("sans-serif-medium",android.graphics.Typeface.BOLD)
             labelPaint.textAlign = Paint.Align.CENTER
-            canvas.drawText((if(item.third) "✓ " else "○ ")+item.first,rect.centerX(),rect.centerY()+3f*d,labelPaint)
+            val valueText = latestValue?.let { String.format(Locale.US,"%.2f",it) } ?: "—"
+            val chipText = (if(enabled) "✓ " else "○ ")+item.first+"  "+valueText
+            canvas.drawText(chipText,rect.centerX(),rect.centerY()+3f*d,labelPaint)
         }
 
         paint.color = palette.card
