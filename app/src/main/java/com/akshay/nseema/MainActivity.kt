@@ -5892,7 +5892,7 @@ private fun chartPatternsPage(){
     .apply{setPadding(dp(47),dp(7),0,0);maxLines=1;ellipsize=android.text.TextUtils.TruncateAt.END})
    val effectiveStatus=matchingSetup?.status?:statusLabel.orEmpty()
    if(effectiveStatus=="Ready to Break Out"||effectiveStatus=="Ready to Break Down"){
-    val neckline=trigger.takeIf{it.isFinite()&&it>0.0}
+    val neckline=trigger.takeIf{it.isFinite()&&it>0.0}?:matchingSetup?.neckline?.takeIf{it.isFinite()&&it>0.0}
     val marketPrice=ltp.takeIf{it.isFinite()&&it>0.0}
     if(neckline!=null&&marketPrice!=null){
      val distancePct=(kotlin.math.abs(neckline-marketPrice)/neckline)*100.0
@@ -6104,7 +6104,7 @@ private fun chartPatternsPage(){
    if(matches.isEmpty())patternEmpty("No stocks in this status","No detections currently match this status for the selected index and timeframe.")
    else matches.take(100).forEach{setup->
     val bullish=setup.direction.equals("Bullish",true)
-    addSignalCard(setup.symbol,setup.pattern,bullish,status=="Breakout"||status=="Breakdown",setup.ltp?:0.0,0.0,0.0,0.0,Double.NaN,0.0,setup.status,setup)
+    addSignalCard(setup.symbol,setup.pattern,bullish,status=="Breakout"||status=="Breakdown",setup.ltp?:0.0,setup.neckline,0.0,0.0,Double.NaN,0.0,setup.status,setup)
    }
   }
   if(patternSignalFilter=="All signals"){
