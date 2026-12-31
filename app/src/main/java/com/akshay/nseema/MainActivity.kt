@@ -104,6 +104,10 @@ class MainActivity:Activity(){
  private var patternSignalFilter="All signals"
  private var insightsUniverse="NIFTY50"
  private var insightsStock:Stock?=null
+ private var seasonalityStock:Stock?=null
+ private var seasonalityRows:Map<String,Map<Int,Double>> = emptyMap()
+ private var seasonalityLoading=false
+ private var seasonalityStatus="Select an NSE stock and analyse its monthly history."
  private var insightsQuoteUpdatedAt=0L
  private var insightsFrames:List<StockInsightsFrame> = emptyList()
  private var insightsLoading=false
@@ -365,7 +369,7 @@ class MainActivity:Activity(){
     card("EMA 200",if(s.ema200Available&&s.e200>0)money(s.e200) else "Not available")
    }
    content.addView(btn("Retry stock details",true){render("Details")})
-  };"Trend Bias"->trendBiasPage();"Patterns"->chartPatternsPage();"Pattern Analysis"->patternAnalysisPage();"Stock Insights"->stockInsightsPage();"F&O"->fnoStocksPage();"F&O Stock"->fnoStockDetailPage();"Options Research Lab"->optionsResearchLabPage();"Paper Trading"->paperTradingPage();"Logs"->logsPage();"Alerts"->alerts();"Theme"->theme();"ThemePalette"->theme();"Prototype"->prototypeHub();"PrototypePage"->prototypePage()}
+  };"Trend Bias"->trendBiasPage();"Patterns"->chartPatternsPage();"Pattern Analysis"->patternAnalysisPage();"Stock Insights"->stockInsightsPage();"Seasonality Analysis"->seasonalityAnalysisPage();"F&O"->fnoStocksPage();"F&O Stock"->fnoStockDetailPage();"Options Research Lab"->optionsResearchLabPage();"Paper Trading"->paperTradingPage();"Logs"->logsPage();"Alerts"->alerts();"Theme"->theme();"ThemePalette"->theme();"Prototype"->prototypeHub();"PrototypePage"->prototypePage()}
   suppressRenderFade=false
  }
  private inner class MarketMoodGaugeView(context:android.content.Context,private val score:Int,private val mood:String,private val bullish:Int,private val bearish:Int,private val neutral:Int):View(context){
@@ -5184,8 +5188,120 @@ private fun stockInsightsDashboard(){
    }
    showRows("");search.addTextChangedListener(object:TextWatcher{override fun beforeTextChanged(s:CharSequence?,start:Int,count:Int,after:Int){};override fun onTextChanged(s:CharSequence?,start:Int,before:Int,count:Int){showRows(s?.toString()?.trim().orEmpty())};override fun afterTextChanged(s:android.text.Editable?){}})
   }
+private fun seasonalityAnalysisPage(){
+    heading("Seasonality Analysis","Historical monthly performance · inside Stock Insights")
+    content.addView(btn("‹  Back to Stock Insights",false){render("Stock Insights")})
+    val all=stockInsightsUniverse(insightsUniverse).distinctBy{it.symbol}.sortedBy{it.symbol}
+    val search=AutoCompleteTextView(this).apply{
+        hint="Search NSE stock or symbol";threshold=1;isSingleLine=true;textSize=14f
+        setTextColor(ink());setHintTextColor(muted())
+        background=GradientDrawable().apply{setColor(panel());cornerRadius=dp(12).toFloat();setStroke(dp(1),paletteColors().divider)}
+        setPadding(dp(13),dp(12),dp(13),dp(12))
+        setAdapter(object:ArrayAdapter<String>(this@MainActivity,android.R.layout.simple_dropdown_item_1line,all.map{it.symbol}){
+            override fun getView(position:Int,convertView:View?,parent:android.view.ViewGroup):View=super.getView(position,convertView,parent).apply{if(this is TextView){setTextColor(ink());setBackgroundColor(panel());setPadding(dp(12),dp(10),dp(8),dp(10))}}
+        })
+        setOnItemClickListener{_,_,position,_->seasonalityStock=all.firstOrNull{it.symbol.equals(adapter.getItem(position).toString(),true)};seasonalityRows=emptyMap();seasonalityStatus="Selected "+(seasonalityStock?.symbol?: "stock")+". Tap Analyse." ;render("Seasonality Analysis")}
+    }
+    seasonalityStock?.let{search.setText(it.symbol,false)}
+    content.addView(search,LinearLayout.LayoutParams(-1,-2).apply{bottomMargin=dp(8)})
+    val chosen=seasonalityStock
+    if(chosen==null){
+        card("Choose a stock","Search the NSE stock list above. Seasonality is calculated from completed daily candles.")
+        return
+    }
+    card("Selected stock",chosen.symbol+" · "+(chosen.instrumentKey.ifBlank{"Instrument key unavailable"}))
+    content.addView(btn(if(seasonalityLoading)"Analysing…" else "↻  Analyse monthly seasonality",true){
+        if(!seasonalityLoading)startSeasonalityAnalysis(chosen)
+    })
+    card("Analysis status",seasonalityStatus)
+    if(seasonalityRows.isEmpty())return
+    val years=(seasonalityRows.values.flatMap{it.keys}).distinct().sortedDescending()
+    val months=(1..12).toList()
+    val averages=months.associateWith{m->seasonalityRows.values.mapNotNull{it[m]}.takeIf{it.isNotEmpty()}?.average()}
+    val positive=months.associateWith{m->seasonalityRows.values.mapNotNull{it[m]}.let{v->if(v.isEmpty())0.0 else v.count{it>0}.toDouble()/v.size*100.0}}
+    val negative=months.associateWith{m->seasonalityRows.values.mapNotNull{it[m]}.let{v->if(v.isEmpty())0.0 else v.count{it<0}.toDouble()/v.size*100.0}}
+    heading("Monthly performance heatmap","Returns are close-to-close monthly returns. Current incomplete month is excluded.")
+    val scroll=HorizontalScrollView(this).apply{isHorizontalScrollBarEnabled=true}
+    val table=LinearLayout(this).apply{orientation=1}
+    fun cell(text:String,bg:Int=panel(),width:Int=dp(66),bold:Boolean=false,color:Int=ink()):TextView=txt(text,9f,color,bold).apply{gravity=Gravity.CENTER;setPadding(dp(3),dp(10),dp(3),dp(10));background=GradientDrawable().apply{setColor(bg);setStroke(dp(1),paletteColors().divider)};layoutParams=LinearLayout.LayoutParams(width,dp(42))}
+    fun heat(v:Double?):Int{if(v==null)return panel();return when{v<=-10->Color.rgb(190,48,66);v<0->blend(Color.rgb(190,48,66),panel(),0.35f);v<5->Color.rgb(34,145,91);v<10->Color.rgb(20,177,103);else->Color.rgb(0,190,92)}}
+    val header=LinearLayout(this).apply{orientation=0}
+    header.addView(cell("Year",paletteColors().accentTint,dp(72),true))
+    months.forEach{m->header.addView(cell(java.time.Month.of(m).getDisplayName(java.time.format.TextStyle.SHORT,Locale.US),paletteColors().accentTint,dp(65),true))}
+    table.addView(header)
+    val avgRow=LinearLayout(this).apply{orientation=0}
+    avgRow.addView(cell("Avg.",paletteColors().accentTint,dp(72),true))
+    months.forEach{m->val v=averages[m];avgRow.addView(cell(v?.let{String.format(Locale.US,"%.1f%%",it)}?:"—",heat(v),dp(65),true,if(v!=null&&v>=0)Color.WHITE else ink()))}
+    table.addView(avgRow)
+    years.forEach{year->
+        val row=LinearLayout(this).apply{orientation=0}
+        row.addView(cell(year.toString(),panel(),dp(72),true))
+        months.forEach{m->val v=seasonalityRows[year.toString()]?.get(m);row.addView(cell(v?.let{String.format(Locale.US,"%.1f%%",it)}?:"—",heat(v),dp(65),true,if(v!=null&&v>=0)Color.WHITE else ink()))}
+        table.addView(row)
+    }
+    fun summaryRow(label:String,values:Map<Int,Double>){
+        val row=LinearLayout(this).apply{orientation=0}
+        row.addView(cell(label,paletteColors().accentTint,dp(72),true))
+        months.forEach{m->row.addView(cell(String.format(Locale.US,"%.0f%%",values[m]?:0.0),panel(),dp(65),true))}
+        table.addView(row)
+    }
+    summaryRow("Positive",positive);summaryRow("Negative",negative)
+    scroll.addView(table);content.addView(scroll,LinearLayout.LayoutParams(-1,-2).apply{bottomMargin=dp(10)})
+    heading("Seasonality summary","Historical tendency by calendar month")
+    val best=averages.filterValues{it!=null}.maxByOrNull{it.value?:-999.0}
+    val worst=averages.filterValues{it!=null}.minByOrNull{it.value?:999.0}
+    card("Best average month",best?.let{java.time.Month.of(it.key).getDisplayName(java.time.format.TextStyle.FULL,Locale.US)+" · "+String.format(Locale.US,"%+.2f%%",it.value)}?:"Not available")
+    card("Weakest average month",worst?.let{java.time.Month.of(it.key).getDisplayName(java.time.format.TextStyle.FULL,Locale.US)+" · "+String.format(Locale.US,"%+.2f%%",it.value)}?:"Not available")
+    card("History coverage",years.size.toString()+" years · "+seasonalityRows.values.sumOf{it.size}+" monthly observations")
+    card("Interpretation","Seasonality describes historical tendencies, not a forecast or standalone trade signal. Results depend on available price history.")
+}
+private fun startSeasonalityAnalysis(stock:Stock){
+    val token=TokenVault.read(this)
+    if(token.isNullOrBlank()){toast("Connect Upstox first to load historical candles.");return}
+    if(stock.instrumentKey.isBlank()){toast("Instrument key is missing for "+stock.symbol);return}
+    seasonalityLoading=true;seasonalityStatus="Fetching up to 10 years of completed daily candles…";render("Seasonality Analysis")
+    thread(name="NsePulse-Seasonality"){
+        val result=runCatching{
+            val today=LocalDate.now(java.time.ZoneId.of("Asia/Kolkata"))
+            val from=today.minusYears(10).toString();val to=today.toString()
+            val url="https://api.upstox.com/v3/historical-candle/"+java.net.URLEncoder.encode(stock.instrumentKey,"UTF-8")+"/days/1/"+to+"/"+from
+            val request=Request.Builder().url(url).header("Accept","application/json").header("Authorization","Bearer "+token).build()
+            http.newCall(request).execute().use{response->
+                val body=response.body?.string().orEmpty()
+                if(!response.isSuccessful)throw IllegalStateException("Upstox HTTP "+response.code+" · "+body.take(140))
+                val rows=JSONObject(body).optJSONObject("data")?.optJSONArray("candles")?:throw IllegalStateException("No daily candle history returned")
+                val daily=(0 until rows.length()).mapNotNull{rows.optJSONArray(it)}.mapNotNull{row->
+                    val date=runCatching{LocalDate.parse(row.optString(0).take(10))}.getOrNull()
+                    val close=row.optDouble(4,Double.NaN)
+                    if(date==null||!close.isFinite()||close<=0) null else date to close
+                }.sortedBy{it.first}
+                if(daily.size<30)throw IllegalStateException("Insufficient daily history for seasonality")
+                val monthly= daily.groupBy{java.time.YearMonth.from(it.first)}.toSortedMap()
+                    .filterKeys{it< java.time.YearMonth.from(today)}
+                    .mapValues{(_,bars)->bars.last().second}
+                val months=monthly.keys.toList()
+                val returns=linkedMapOf<String,MutableMap<Int,Double>>()
+                for(i in 1 until months.size){
+                    val ym=months[i];val prev=months[i-1]
+                    if(ym.year==prev.year&&ym.monthValue==prev.monthValue+1 || (prev.monthValue==12&&ym.year==prev.year+1&&ym.monthValue==1)){
+                        val pct=(monthly.getValue(ym)/monthly.getValue(prev)-1.0)*100.0
+                        returns.getOrPut(ym.year.toString()){linkedMapOf()}[ym.monthValue]=pct
+                    }
+                }
+                returns.mapValues{it.value.toMap()}
+            }
+        }
+        runOnUiThread{
+            seasonalityLoading=false
+            result.onSuccess{seasonalityRows=it;seasonalityStatus="Analysis complete · "+it.values.sumOf{row->row.size}+" monthly observations"}
+                .onFailure{seasonalityRows=emptyMap();seasonalityStatus="Analysis failed: "+(it.message?:it.javaClass.simpleName).take(180)}
+            if(page=="Seasonality Analysis")render("Seasonality Analysis")
+        }
+    }
+}
 private fun stockInsightsPage(){
    heading("Stock Insights","Market-wide seven-timeframe pattern intelligence")
+   content.addView(btn("▦  Seasonality Analysis",false){seasonalityStock=insightsStock;seasonalityRows=emptyMap();seasonalityStatus="Select an NSE stock and analyse its monthly history.";render("Seasonality Analysis")})
     val universeRow=LinearLayout(this).apply{orientation=0;gravity=Gravity.CENTER_VERTICAL}
     val universeSpinner=Spinner(this,Spinner.MODE_DROPDOWN).apply{
      adapter=compactSpinnerAdapter(patternUniverses.map{it.first});stylePaletteSpinner(this);setPadding(dp(7),0,dp(7),0);minimumHeight=dp(36)
