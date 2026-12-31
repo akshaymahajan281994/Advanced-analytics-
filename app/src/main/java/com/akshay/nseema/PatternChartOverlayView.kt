@@ -55,6 +55,23 @@ internal class PatternChartOverlayView(
         }
     private var lastTouchX = 0f
     private var livePrice: Double = detection.latestClose
+    private companion object {
+        @Volatile var showEma20 = true
+        @Volatile var showEma50 = true
+        @Volatile var showEma100 = true
+    }
+    private fun emaSeries(period: Int): List<Double> {
+        if (candles.isEmpty()) return emptyList()
+        val alpha = 2.0 / (period + 1.0)
+        val values = ArrayList<Double>(candles.size)
+        var previous = candles.first().close
+        values += previous
+        for (i in 1 until candles.size) {
+            previous = alpha * candles[i].close + (1.0 - alpha) * previous
+            values += previous
+        }
+        return values
+    }
 
     fun currentStatus(): ChartPatternEngine.Status = ChartPatternEngine.liveStatus(detection, livePrice)
 
@@ -204,8 +221,33 @@ internal class PatternChartOverlayView(
     }
 
     override fun onTouchEvent(event: MotionEvent): Boolean {
+        if (event.action == MotionEvent.ACTION_UP) {
+            val d = resources.displayMetrics.density
+            val left = 16f*d
+            val right = width-62f*d
+            val chipTop = 61f*d
+            val chipBottom = 84f*d
+            if (event.y in chipTop..chipBottom && event.x in left..right) {
+                val gap = 5f*d
+                val chipWidth = (right-left-2f*gap)/3f
+                val index = ((event.x-left)/(chipWidth+gap)).toInt().coerceIn(0,2)
+                when(index) {
+                    0 -> showEma20 = !showEma20
+                    1 -> showEma50 = !showEma50
+                    2 -> showEma100 = !showEma100
+                }
+                invalidate()
+                performClick()
+                return true
+            }
+        }
         scaleDetector.onTouchEvent(event)
         gestureDetector.onTouchEvent(event)
+        return true
+    }
+
+    override fun performClick(): Boolean {
+        super.performClick()
         return true
     }
 
@@ -224,7 +266,7 @@ internal class PatternChartOverlayView(
         paint.style = Paint.Style.FILL
         val left = 16f * d
         val right = width - 62f * d
-        val top = 72f * d
+        val top = 96f * d
         val bottom = height - 150f * d
         if (right <= left || bottom <= top) return
 
@@ -288,8 +330,16 @@ internal class PatternChartOverlayView(
         // Include the independent live quote in the scale. Otherwise a sharp
         // move away from the historical candle range can push its price tag
         // outside the chart and make the current-price/neckline gap look hidden.
-        val minPrice = min(livePrice, min(visible.minOf { it.low }, rawLevels.minOfOrNull { it.price } ?: visible.minOf { it.low }))
-        val maxPrice = max(livePrice, max(visible.maxOf { it.high }, rawLevels.maxOfOrNull { it.price } ?: visible.maxOf { it.high }))
+        val ema20 = if (showEma20) emaSeries(20) else emptyList()
+        val ema50 = if (showEma50) emaSeries(50) else emptyList()
+        val ema100 = if (showEma100) emaSeries(100) else emptyList()
+        val visibleEmaPrices = buildList {
+            if (showEma20) addAll((firstIndex..windowEnd).mapNotNull { ema20.getOrNull(it) })
+            if (showEma50) addAll((firstIndex..windowEnd).mapNotNull { ema50.getOrNull(it) })
+            if (showEma100) addAll((firstIndex..windowEnd).mapNotNull { ema100.getOrNull(it) })
+        }
+        val minPrice = min(livePrice, min(visible.minOf { it.low }, min(rawLevels.minOfOrNull { it.price } ?: visible.minOf { it.low }, visibleEmaPrices.minOrNull() ?: visible.minOf { it.low })))
+        val maxPrice = max(livePrice, max(visible.maxOf { it.high }, max(rawLevels.maxOfOrNull { it.price } ?: visible.maxOf { it.high }, visibleEmaPrices.maxOrNull() ?: visible.maxOf { it.high })))
         val pad = max((maxPrice - minPrice) * 0.08, detection.atr * 0.45)
         val lo = minPrice - pad
         val hi = maxPrice + pad
@@ -320,6 +370,33 @@ internal class PatternChartOverlayView(
         canvas.drawText(fitHeaderText(subtitle, headerWidth), left + 9f*d, 43f*d, labelPaint)
         canvas.restore()
 
+        // Independent EMA visibility chips. Tap each chip to toggle only that line.
+        val emaChipTop = 61f*d
+        val emaChipBottom = 84f*d
+        val chipGap = 5f*d
+        val chipWidth = (right-left-2f*chipGap)/3f
+        listOf(
+            Triple("EMA 20", Color.rgb(190,75,245), showEma20),
+            Triple("EMA 50", Color.rgb(35,145,245), showEma50),
+            Triple("EMA 100", Color.rgb(255,150,35), showEma100)
+        ).forEachIndexed { index, item ->
+            val chipLeft = left + index*(chipWidth+chipGap)
+            val rect = RectF(chipLeft,emaChipTop,chipLeft+chipWidth,emaChipBottom)
+            paint.color = if(item.third) mixColor(item.second,palette.card,0.78f) else palette.background
+            paint.style = Paint.Style.FILL
+            canvas.drawRoundRect(rect,6f*d,6f*d,paint)
+            paint.color = if(item.third) item.second else palette.divider
+            paint.style = Paint.Style.STROKE
+            paint.strokeWidth = 1.1f*d
+            canvas.drawRoundRect(rect,6f*d,6f*d,paint)
+            paint.style = Paint.Style.FILL
+            labelPaint.color = if(item.third) item.second else muted
+            labelPaint.textSize = 8f*d
+            labelPaint.typeface = android.graphics.Typeface.create("sans-serif-medium",android.graphics.Typeface.BOLD)
+            labelPaint.textAlign = Paint.Align.CENTER
+            canvas.drawText((if(item.third) "✓ " else "○ ")+item.first,rect.centerX(),rect.centerY()+3f*d,labelPaint)
+        }
+
         paint.color = palette.card
         canvas.drawRoundRect(RectF(left,top-5f*d,right,height-43f*d),7f*d,7f*d,paint)
         paint.color = palette.background
@@ -346,6 +423,33 @@ internal class PatternChartOverlayView(
             if (rect.height() < 1.8f*d) rect.bottom = rect.top + 1.8f*d
             canvas.drawRoundRect(rect, 0.8f*d, 0.8f*d, paint)
         }
+
+        // EMA overlays are calculated from this chart's own timeframe candles.
+        // Updating the active candle's close recalculates the provisional EMA values.
+        fun drawEma(values: List<Double>, color: Int) {
+            if (values.isEmpty()) return
+            val path = Path()
+            var started = false
+            for (index in firstIndex..windowEnd) {
+                val value = values.getOrNull(index) ?: continue
+                if (!value.isFinite() || value <= 0.0) continue
+                if (!started) { path.moveTo(x(index), y(value)); started = true }
+                else path.lineTo(x(index), y(value))
+            }
+            if (started) {
+                paint.color = color
+                paint.style = Paint.Style.STROKE
+                paint.strokeWidth = 2.1f*d
+                paint.strokeCap = Paint.Cap.ROUND
+                paint.strokeJoin = Paint.Join.ROUND
+                paint.pathEffect = null
+                canvas.drawPath(path, paint)
+                paint.style = Paint.Style.FILL
+            }
+        }
+        if (showEma20) drawEma(ema20, Color.rgb(190,75,245))
+        if (showEma50) drawEma(ema50, Color.rgb(35,145,245))
+        if (showEma100) drawEma(ema100, Color.rgb(255,150,35))
 
         // Current completed close is highlighted independently from the pattern trigger.
         val lastCandle = visible.last()
