@@ -5215,7 +5215,7 @@ private fun seasonalityAnalysisPage(){
     })
     card("Analysis status",seasonalityStatus)
     if(seasonalityRows.isEmpty())return
-    val years=(seasonalityRows.values.flatMap{it.keys}).distinct().sortedDescending()
+    val years=seasonalityRows.keys.mapNotNull{it.toIntOrNull()}.distinct().sortedDescending()
     val months=(1..12).toList()
     val averages=months.associateWith{m->seasonalityRows.values.mapNotNull{it[m]}.takeIf{it.isNotEmpty()}?.average()}
     val positive=months.associateWith{m->seasonalityRows.values.mapNotNull{it[m]}.let{v->if(v.isEmpty())0.0 else v.count{it>0}.toDouble()/v.size*100.0}}
