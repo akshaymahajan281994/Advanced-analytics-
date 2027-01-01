@@ -460,8 +460,9 @@ internal object ChartPatternEngine {
                 if (boundaryBreaches > max(2, window.size / 6)) continue
                 val upMove = up.slope * span
                 val loMove = lo.slope * span
-                val upFlat = abs(upMove) <= atr * 0.8
-                val loFlat = abs(loMove) <= atr * 0.8
+                // Rectangle boundaries must remain nearly horizontal over the full formation.
+                val upFlat = abs(upMove) <= atr * 0.35
+                val loFlat = abs(loMove) <= atr * 0.35
                 val startW = up.at(start) - lo.at(start)
                 val endW = up.at(end) - lo.at(end)
                 if (startW < atr * 1.5 || endW <= 0.0) continue
@@ -1638,11 +1639,22 @@ internal object ChartPatternEngine {
                 Status.READY_TO_BREAK_OUT else Status.DETECTED
             Direction.BEARISH -> if (price <= trigger || extensionPct <= MAX_READY_DISTANCE_PCT)
                 Status.READY_TO_BREAK_DOWN else Status.DETECTED
-            Direction.NEUTRAL -> Status.DETECTED
+            Direction.NEUTRAL -> if (detection.pattern == PatternType.RECTANGLE) {
+                val upperGap = (detection.upperBoundary-price)/detection.upperBoundary*100.0
+                val lowerGap = (price-detection.lowerBoundary)/detection.lowerBoundary*100.0
+                when {
+                    price > detection.upperBoundary -> Status.READY_TO_BREAK_OUT
+                    price < detection.lowerBoundary -> Status.READY_TO_BREAK_DOWN
+                    upperGap in 0.0..MAX_READY_DISTANCE_PCT -> Status.READY_TO_BREAK_OUT
+                    lowerGap in 0.0..MAX_READY_DISTANCE_PCT -> Status.READY_TO_BREAK_DOWN
+                    else -> Status.DETECTED
+                }
+            } else Status.DETECTED
         }
     }
 
     internal fun invalidationDescription(detection: Detection): String {
+        if (detection.pattern == PatternType.RECTANGLE) return "Range invalidation: reassess after a completed " + detection.timeframe + " candle closes outside either boundary. Resistance: " + String.format(Locale.US, "%.2f", detection.upperBoundary) + "; support: " + String.format(Locale.US, "%.2f", detection.lowerBoundary) + "."
         val level = when (detection.direction) {
             Direction.BULLISH -> detection.lowerBoundary
             Direction.BEARISH -> detection.upperBoundary
