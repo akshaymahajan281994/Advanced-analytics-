@@ -78,21 +78,26 @@ internal class PatternChartOverlayView(
 
     fun informationText(): String {
         val status = currentStatus()
-        val trigger = detection.neckline?.takeIf { it.isFinite() && it > 0.0 } ?: if (detection.direction == ChartPatternEngine.Direction.BULLISH) detection.upperBoundary else detection.lowerBoundary
+        val isRectangle = detection.pattern == ChartPatternEngine.PatternType.RECTANGLE
+        val trigger = detection.neckline?.takeIf { it.isFinite() && it > 0.0 } ?: when (detection.direction) {
+            ChartPatternEngine.Direction.BULLISH -> detection.upperBoundary
+            ChartPatternEngine.Direction.BEARISH -> detection.lowerBoundary
+            ChartPatternEngine.Direction.NEUTRAL -> if (abs(detection.upperBoundary-livePrice) <= abs(livePrice-detection.lowerBoundary)) detection.upperBoundary else detection.lowerBoundary
+        }
         val pct = if (trigger > 0.0) abs(livePrice-trigger)/trigger*100.0 else 0.0
         val atrDistance = if (detection.atr > 0.0) abs(livePrice-trigger)/detection.atr else 0.0
         val intrabarInvalidation = detection.status != ChartPatternEngine.Status.INVALIDATED && when (detection.direction) {
             ChartPatternEngine.Direction.BULLISH -> livePrice < detection.lowerBoundary
             ChartPatternEngine.Direction.BEARISH -> livePrice > detection.upperBoundary
-            ChartPatternEngine.Direction.NEUTRAL -> false
+            ChartPatternEngine.Direction.NEUTRAL -> isRectangle && (livePrice < detection.lowerBoundary || livePrice > detection.upperBoundary)
         }
         val lifecycleLabel = when {
             detection.status == ChartPatternEngine.Status.INVALIDATED -> "PATTERN NEGATED · completed candle invalidated the formation"
             intrabarInvalidation -> "INTRABAR INVALIDATION BREACH · NOT CONFIRMED · wait for candle close"
             else -> when (status) {
                 ChartPatternEngine.Status.INVALIDATED -> "PATTERN NEGATED · completed candle invalidated the formation"
-                ChartPatternEngine.Status.FAILED_BREAKOUT -> "FAILED BREAKOUT · completed candle closed back below neckline"
-                ChartPatternEngine.Status.FAILED_BREAKDOWN -> "FAILED BREAKDOWN · completed candle closed back above neckline"
+                ChartPatternEngine.Status.FAILED_BREAKOUT -> if (isRectangle) "FAILED BREAKOUT · completed candle closed back inside resistance" else "FAILED BREAKOUT · completed candle closed back below neckline"
+                ChartPatternEngine.Status.FAILED_BREAKDOWN -> if (isRectangle) "FAILED BREAKDOWN · completed candle closed back inside support" else "FAILED BREAKDOWN · completed candle closed back above neckline"
                 ChartPatternEngine.Status.BREAKOUT -> if (provisionalCandle) "INTRABAR BREAKOUT · NOT YET CONFIRMED" else "BREAKOUT · completed candle"
                 ChartPatternEngine.Status.BREAKDOWN -> if (provisionalCandle) "INTRABAR BREAKDOWN · NOT YET CONFIRMED" else "BREAKDOWN · completed candle"
                 ChartPatternEngine.Status.READY_TO_BREAK_OUT -> "READY TO BREAK OUT"
@@ -116,7 +121,7 @@ internal class PatternChartOverlayView(
             "\nTIMEFRAME: " + detection.timeframe +
             "\nDIRECTION: " + detection.direction +
             "\nLIVE PRICE: " + String.format(Locale.US,"%.2f",livePrice) +
-            "\nTRIGGER / NECKLINE: " + String.format(Locale.US,"%.2f",trigger) +
+            (if (isRectangle) "\nRESISTANCE / BULLISH TRIGGER: " + String.format(Locale.US,"%.2f",detection.upperBoundary) + "\nSUPPORT / BEARISH TRIGGER: " + String.format(Locale.US,"%.2f",detection.lowerBoundary) else "\nTRIGGER / NECKLINE: " + String.format(Locale.US,"%.2f",trigger)) +
             "\nDISTANCE: " + String.format(Locale.US,"%.2f",pct) + "% · " +
             String.format(Locale.US,"%.2f",atrDistance) + " ATR" +
             "\nCURRENT STATUS: " + lifecycleLabel + "\n" + completedLabel + "\n\n" +
